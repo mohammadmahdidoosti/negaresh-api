@@ -306,6 +306,35 @@ function applyOverlayTo(s: Store, o: TaxonomyOverlay): { counts: number; added: 
   return { counts, added };
 }
 
+/** Category whose store term id is `wp` (recorded by a sync, or an added «w<id>» category). */
+export function categoryByWpId(wp: number): Category | undefined {
+  const s = load();
+  const direct = s.byId.get(`w${wp}`);
+  if (direct) return direct;
+  if (reverseWp.size !== wpIdMap.size) {
+    reverseWp.clear();
+    for (const [id, n] of wpIdMap) reverseWp.set(n, id);
+  }
+  const id = reverseWp.get(wp);
+  return id ? s.byId.get(id) : undefined;
+}
+const reverseWp = new Map<number, string>();
+
+/** Walk the tree by names from the top (the store's «path» of ancestors); the deepest category found. */
+export function categoryByPath(names: string[]): Category | undefined {
+  const s = load();
+  let level: Category[] = [...s.byId.values()].filter(c => !c.parent);
+  let found: Category | undefined;
+  for (const name of names) {
+    const key = norm(name);
+    const next = level.find(c => norm(c.name) === key);
+    if (!next) break;
+    found = next;
+    level = s.children.get(next.id) ?? [];
+  }
+  return found;
+}
+
 /** Category by slug (as WordPress returns it, decoded). */
 export function categoryBySlug(slug: string): Category | undefined {
   return load().bySlug.get(norm(slug));

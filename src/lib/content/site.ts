@@ -5,6 +5,8 @@
  * Nothing is ever written to the site from here.
  */
 import { buildCatalog, decodeName, type Catalog, type CatalogProduct } from './catalog';
+import { categoryBriefs, storeApiConfigured, type BriefItem } from './storeApi';
+import { kv } from './store';
 import { categoryBySlug, norm, wpTermIdOf } from './taxonomy';
 
 /**
@@ -165,11 +167,57 @@ export function extractFacts(names: string[], knownBrands: string[]) {
   };
 }
 
+/** The store's brief of one category → the same shape the pipeline reads (no extra request per page). */
+export function productDataFromBrief(b: BriefItem, link: string, knownBrands: string[]): ProductData {
+  const products: CatalogProduct[] = b.products.map(p => ({ name: decodeName(p.name), inStock: !!p.in_stock, categories: [] }));
+  const names = products.map(p => p.name);
+  const facts = extractFacts(names, knownBrands);
+  const brands = new Map<string, number>();
+  for (const x of b.brands ?? []) if (x?.name) brands.set(x.name, Math.max(brands.get(x.name) ?? 0, Number(x.count) || 0));
+  for (const x of facts.brands) if (![...brands.keys()].some(k => norm(k) === norm(x.brand))) brands.set(x.brand, x.count);
+  const specs: Record<string, string[]> = { ...facts.specs };
+  for (const [attr, values] of Object.entries(b.attributes ?? {})) if (Array.isArray(values) && values.length) specs[attr] = values.slice(0, 10).map(String);
+  const catalog = buildCatalog(products, { categoryName: b.name, total: b.count, maxFamilies: b.count > 600 ? 25 : 18 });
+  catalog.subcategories = (b.children ?? []).map(c => ({ name: decodeName(c.name), count: c.count }));
+  return {
+    live: { wpId: b.id, name: decodeName(b.name), count: b.count, link: safeDecode(link) },
+    total: b.count,
+    names: representative(names, 80),
+    allNames: names,
+    inStockRatio: b.count ? Number(Math.min(1, b.in_stock / b.count).toFixed(2)) : null,
+    brands: [...brands.entries()].map(([brand, count]) => ({ brand, count })).sort((x, y) => y.count - x.count).slice(0, 15),
+    specs,
+    catalog,
+  };
+}
+
+async function linkOf(wpId: number, slug: string): Promise<string> {
+  const client = await kv().catch(() => null);
+  const saved = client ? await client.hGet('store:links', String(wpId)).catch(() => null) : null;
+  return saved || `${storeBaseUrl()}/product-category/${slug}/`;
+}
+
 export async function fetchProductData(slug: string, knownBrands: string[], signal?: AbortSignal): Promise<ProductData> {
   const key = norm(slug);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
   let value: ProductData;
+  // the store's content API: one light request per category instead of the category lookup and product pages
+  const cat = categoryBySlug(slug);
+  const wpId = cat ? wpTermIdOf(cat.id) : undefined;
+  if (storeApiConfigured() && wpId) {
+    try {
+      const brief = (await categoryBriefs([wpId], signal)).get(wpId);
+      if (brief) {
+        value = productDataFromBrief(brief, await linkOf(wpId, slug), knownBrands);
+        cache.set(key, { at: Date.now(), value });
+        return value;
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      console.error('[site] category-brief', wpId, error instanceof Error ? error.message : error);
+    }
+  }
   try {
     const live = await fetchLiveCategory(slug, signal);
     if (!live) {

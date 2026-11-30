@@ -8,7 +8,8 @@ import { createCampaign, listCampaigns, categoriesWithCurrentResult, plannedElse
 import { RELINK_LAST, startRelink } from './relink';
 import { applyApproved, REVIEW_LAST, startReview } from './review';
 import { kv } from './store';
-import { applyOverlay, categoryBySlug, getCategory, searchCategories, writeOverlayFile, type TaxonomyOverlay } from './taxonomy';
+import { categoriesNeedingContent, storeApiConfigured, type NeedingItem } from './storeApi';
+import { applyOverlay, categoryBySlug, categoryByPath, categoryByWpId, getCategory, searchCategories, writeOverlayFile, type TaxonomyOverlay } from './taxonomy';
 import { wpGet } from './wp';
 
 const OVERLAY_KEY = 'taxonomy:overlay';
@@ -103,6 +104,85 @@ export async function syncTaxonomy() {
   };
 }
 
+type Known = { id: string; level: number } | undefined;
+
+/**
+ * The store's list of categories without content → overlay additions (pure: testable without the network).
+ * A known category (by term id, then slug) gets its count; an unknown one becomes «w<term id>» under its parent —
+ * the parent by term id, or else the deepest ancestor found by the store's path of names.
+ */
+export function buildStoreOverlay(
+  items: NeedingItem[],
+  lookup: { byWp: (wp: number) => Known; bySlug: (slug: string) => Known; byPath: (names: string[]) => Known },
+): { overlay: TaxonomyOverlay; ids: string[] } {
+  const counts: Record<string, number> = {};
+  const wpIds: Record<string, number> = {};
+  const added: TaxonomyOverlay['added'] = [];
+  const ids: string[] = [];
+  const mine = new Map<number, { id: string; level: number }>();
+  for (const it of items) {
+    const slug = safeDecodeSlug(it.slug);
+    const known = lookup.byWp(it.id) ?? lookup.bySlug(slug);
+    if (known) {
+      counts[known.id] = it.count;
+      wpIds[known.id] = it.id;
+      ids.push(known.id);
+      continue;
+    }
+    const parent = it.parent ? (mine.get(it.parent) ?? lookup.byWp(it.parent) ?? (it.path?.length ? lookup.byPath(it.path) : undefined)) : undefined;
+    const me = { id: `w${it.id}`, level: parent ? parent.level + 1 : (it.path?.length ?? 0) + 1 };
+    mine.set(it.id, me);
+    added.push({ id: me.id, name: decode(it.name), level: me.level, parent: parent?.id ?? null, slug, products: it.count });
+    wpIds[me.id] = it.id;
+    ids.push(me.id);
+  }
+  return { overlay: { at: new Date().toISOString(), counts, added, wpIds }, ids };
+}
+
+const safeDecodeSlug = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+/** Merge a partial overlay into the stored one (the store API reports only categories without content). */
+export function mergeOverlay(base: TaxonomyOverlay | null, add: TaxonomyOverlay): TaxonomyOverlay {
+  const byId = new Map((base?.added ?? []).map(a => [a.id, a]));
+  for (const a of add.added) byId.set(a.id, { ...byId.get(a.id), ...a });
+  return {
+    at: add.at,
+    counts: { ...(base?.counts ?? {}), ...add.counts },
+    added: [...byId.values()],
+    wpIds: { ...(base?.wpIds ?? {}), ...(add.wpIds ?? {}) },
+  };
+}
+
+export const STORE_LINKS = 'store:links';
+
+/** Read the store's list of categories that need content and bring the taxonomy up to date with it. */
+export async function syncFromStore() {
+  const { total, items } = await categoriesNeedingContent();
+  const known = (c: { id: string; level: number } | undefined) => (c ? { id: c.id, level: c.level } : undefined);
+  const { overlay, ids } = buildStoreOverlay(items, {
+    byWp: wp => known(categoryByWpId(wp)),
+    bySlug: slug => known(categoryBySlug(slug)),
+    byPath: names => known(categoryByPath(names)),
+  });
+  const client = await kv();
+  const raw = client ? await client.get(OVERLAY_KEY).catch(() => null) : null;
+  const merged = mergeOverlay(raw ? (JSON.parse(raw) as TaxonomyOverlay) : null, overlay);
+  writeOverlayFile(merged);
+  if (client) {
+    await client.set(OVERLAY_KEY, JSON.stringify(merged));
+    const links = Object.fromEntries(items.filter(i => i.link).map(i => [String(i.id), i.link!]));
+    if (Object.keys(links).length) await client.hSet(STORE_LINKS, links);
+  }
+  const applied = applyOverlay(merged);
+  return { at: overlay.at, source: 'store-api', needing: total, read: items.length, added: overlay.added.length, countsChanged: applied.counts, ids };
+}
+
 /** Categories with products and no current content, not already waiting in another campaign; most products first. */
 export async function missingCategories(): Promise<string[]> {
   const done = await categoriesWithCurrentResult();
@@ -112,10 +192,19 @@ export async function missingCategories(): Promise<string[]> {
     .map(c => c.id);
 }
 
-export async function runDaily(opts: { maxUsd?: number; label?: string } = {}) {
+/** The store's list, minus categories with a current result (their publish is retried) or planned elsewhere. */
+async function notDoneYet(ids: string[]): Promise<string[]> {
+  const done = await categoriesWithCurrentResult();
+  const elsewhere = await plannedElsewhere(DAILY_LABEL);
+  return [...new Set(ids)].filter(id => !done.has(id) && !elsewhere.has(id) && getCategory(id));
+}
+
+export async function runDaily(opts: { maxUsd?: number; label?: string; limit?: number } = {}) {
   const client = await kv();
   if (!client) throw new Error('Redis در دسترس نیست.');
-  const sync = await syncTaxonomy();
+  // with the store's content API: one light list instead of reading every category of the store
+  const fromStore = storeApiConfigured() ? await syncFromStore() : null;
+  const sync = fromStore ? { ...fromStore, ids: undefined } : await syncTaxonomy();
   // ready texts whose publishing failed earlier (store unreachable) go out first
   const republished = await retryFailedPublishes().catch(error => {
     console.error('[daily] publish retry', error);
@@ -125,7 +214,8 @@ export async function runDaily(opts: { maxUsd?: number; label?: string } = {}) {
   for (const c of opts.label ? [] : await listCampaigns()) {
     if (c.label.startsWith(DAILY_LABEL) && (c.status === 'running' || c.status === 'paused')) await setCampaignStatus(c.id, 'cancel');
   }
-  const ids = await missingCategories();
+  let ids = fromStore ? await notDoneYet(fromStore.ids) : await missingCategories();
+  if (opts.limit && opts.limit > 0) ids = ids.slice(0, opts.limit);
   const maxUsd = opts.maxUsd ?? Number(process.env.CONTENT_DAILY_MAX_USD ?? 1); // 0 = no budget (stops when credit runs out)
   let campaign: { id: string; total: number } | null = null;
   if (ids.length) {

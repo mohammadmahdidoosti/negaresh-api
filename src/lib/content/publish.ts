@@ -53,14 +53,12 @@ export interface PublishPayload {
 }
 
 async function findTermId(slug: string): Promise<{ id: number; name: string } | null> {
-  const r = await wpGet<Array<{ id: number; name: string }>>(`/wp-json/wp/v2/product_cat?slug=${encodeURIComponent(slug)}&_fields=id,name`);
-  if (r.data?.[0]) return r.data[0];
-  // long Persian slugs are stored truncated: use the term id the daily sync recorded
+  // the term id is already known (store API / daily sync): no lookup request
   const cat = categoryBySlug(slug);
   const wpId = cat ? wpTermIdOf(cat.id) : undefined;
-  if (!wpId) return null;
-  const t = await wpGet<{ id: number; name: string }>(`/wp-json/wp/v2/product_cat/${wpId}?_fields=id,name`);
-  return t.status === 200 && t.data?.id ? t.data : null;
+  if (wpId && cat) return { id: wpId, name: cat.name };
+  const r = await wpGet<Array<{ id: number; name: string }>>(`/wp-json/wp/v2/product_cat?slug=${encodeURIComponent(slug)}&_fields=id,name`);
+  return r.data?.[0] ?? null;
 }
 
 export async function buildPayload(result: ContentResult): Promise<PublishPayload> {
@@ -85,6 +83,8 @@ export interface CurrentState {
   pageTitle: string | null;
   pageDescription: string | null;
   excerptWritable: boolean;
+  /** Rank Math title/description are writable through the term itself. */
+  rankMathWritable?: boolean;
 }
 
 /** What the category has now: term fields (edit context) and the live page's title/description. */
@@ -93,9 +93,11 @@ export async function currentState(termId: number, pageUrl?: string): Promise<Cu
   if (t.status !== 200) throw new Error(`خواندن دسته از وردپرس ناموفق بود: ${t.error ?? t.status}`);
   const meta = t.data?.meta && !Array.isArray(t.data.meta) ? t.data.meta : {};
   const excerptWritable = EXCERPT_META in meta;
+  const rankMathWritable = 'rank_math_title' in meta && 'rank_math_description' in meta;
   let pageTitle: string | null = null;
   let pageDescription: string | null = null;
-  if (pageUrl) {
+  // the live page is only read to back up an existing SEO title; a category without a description has none
+  if (pageUrl && (t.data?.description ?? '').trim()) {
     try {
       const html = await fetch(pageUrl, { headers: { 'User-Agent': 'NegareshContent/1.0' }, signal: AbortSignal.timeout(30_000) }).then(r => r.text());
       pageTitle = html.match(/<title>([^<]*)<\/title>/i)?.[1]?.trim() ?? null;
@@ -110,6 +112,7 @@ export async function currentState(termId: number, pageUrl?: string): Promise<Cu
     pageTitle,
     pageDescription,
     excerptWritable,
+    rankMathWritable,
   };
 }
 
@@ -138,11 +141,16 @@ export async function publishCategory(result: ContentResult, opts: { allowWithou
   await client.lTrim(backupKey(result.category.id), 0, 9);
   // 2. term fields
   const body: Record<string, unknown> = { description: payload.description };
-  if (before.excerptWritable) body.meta = { [EXCERPT_META]: payload.excerpt };
-  const t = await wpSend<{ description?: string }>(`/wp-json/wp/v2/product_cat/${payload.termId}`, body);
+  const meta: Record<string, string> = {};
+  if (before.excerptWritable) meta[EXCERPT_META] = payload.excerpt;
+  // the store registers the Rank Math fields on product_cat (caravansanat-core 0.68.10): one write for everything
+  if (before.rankMathWritable) Object.assign(meta, payload.rankMath);
+  if (Object.keys(meta).length) body.meta = meta;
+  const t = await wpSend<{ description?: string; meta?: Record<string, unknown> }>(`/wp-json/wp/v2/product_cat/${payload.termId}`, body);
   if (t.status !== 200) throw new Error(`نوشتن دسته ناموفق بود: ${t.error ?? t.status}`);
-  // 3. Rank Math
-  const rm = await wpSend<unknown>('/wp-json/rankmath/v1/updateMeta', { objectType: 'term', objectID: payload.termId, meta: payload.rankMath });
+  // 3. Rank Math (separately only when the term does not take it)
+  const rmInTerm = before.rankMathWritable && String(t.data?.meta?.rank_math_title ?? '') === payload.rankMath.rank_math_title;
+  const rm = rmInTerm ? { status: 200, error: undefined } : await wpSend<unknown>('/wp-json/rankmath/v1/updateMeta', { objectType: 'term', objectID: payload.termId, meta: payload.rankMath });
   // 4. verify
   const after = await currentState(payload.termId);
   const entry = {
