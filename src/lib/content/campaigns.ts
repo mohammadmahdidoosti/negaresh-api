@@ -19,7 +19,7 @@ const INSTANCE = randomUUID();
 const HEARTBEAT_MS = 30_000;
 /** No heartbeat for this long = the worker is gone (a category takes ~1–3 minutes). */
 const STALE_MS = 3 * 60_000;
-import { acquireSlot, PipelineError } from '@/lib/api/runner';
+import { acquireSlot, maxConcurrency, PipelineError } from '@/lib/api/runner';
 import { defaultHumanize, runCategoryContent, type ContentRequest } from './pipeline';
 import { providerScope } from '@/lib/humanizer';
 import { PROMPT_VERSION } from './prompts';
@@ -98,10 +98,45 @@ const K = {
 const LOG_KEEP = 300;
 
 /** Campaign jobs use at most this many of the shared pipeline slots, leaving room for the panel. */
-const concurrency = () => {
+const envConcurrency = () => {
   const n = Number(process.env.CONTENT_CAMPAIGN_CONCURRENCY ?? 2);
   return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 2;
 };
+/** A runtime setting (Redis) overrides the env value without a redeploy; it always leaves 2 slots for the panel. */
+const CONCURRENCY_KEY = 'content:campaign:concurrency';
+export const concurrencyCeiling = () => Math.max(1, Math.min(30, maxConcurrency() - 2));
+const concurrencyCache = { value: null as number | null, at: 0 };
+async function concurrency(): Promise<number> {
+  if (Date.now() - concurrencyCache.at > 10_000) {
+    concurrencyCache.at = Date.now();
+    const raw = await (await kv())?.get(CONCURRENCY_KEY).catch(() => null);
+    const n = Number(raw);
+    concurrencyCache.value = raw && Number.isInteger(n) && n >= 1 ? n : null;
+  }
+  return concurrencyCache.value === null ? envConcurrency() : Math.min(concurrencyCache.value, concurrencyCeiling());
+}
+
+/** The campaign concurrency now, and where it comes from. */
+export async function campaignConcurrency(): Promise<{ value: number; source: 'runtime' | 'env'; ceiling: number }> {
+  concurrencyCache.at = 0;
+  const value = await concurrency();
+  return { value, source: concurrencyCache.value === null ? 'env' : 'runtime', ceiling: concurrencyCeiling() };
+}
+
+/** Set (or with null clear) the runtime concurrency; running campaigns follow it within a few seconds. */
+export async function setCampaignConcurrency(n: number | null) {
+  const r = await client();
+  if (n === null) await r.del(CONCURRENCY_KEY);
+  else {
+    if (!Number.isInteger(n) || n < 1 || n > concurrencyCeiling()) {
+      throw new CampaignError(`هم‌زمانی باید عددی بین ۱ و ${concurrencyCeiling()} باشد.`, 400, 'invalid_concurrency');
+    }
+    await r.set(CONCURRENCY_KEY, String(n));
+  }
+  const now = await campaignConcurrency();
+  void tick();
+  return now;
+}
 
 export class CampaignError extends Error {
   constructor(message: string, public status = 400, public code = 'campaign_error') {
@@ -348,7 +383,7 @@ async function tick(): Promise<void> {
   worker.again = false;
   try {
     await recover();
-    while (worker.active < concurrency()) {
+    while (worker.active < (await concurrency())) {
       const c = await nextCampaign();
       if (!c) break;
       const r = await client();

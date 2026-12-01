@@ -107,3 +107,19 @@ test("inflight kept as a plain set (first version) is migrated back to the queue
   assert.ok(await until(async () => (await c.getCampaign(created.id)).status === "done"));
   assert.ok(seen.includes("old-format-id"));
 });
+
+test("concurrency can be raised at runtime (no redeploy), within the slot ceiling, and cleared", { skip: !redis }, async () => {
+  process.env.API_MAX_CONCURRENT = "12";
+  assert.deepEqual(await c.campaignConcurrency(), { value: 2, source: "env", ceiling: 10 });
+  assert.equal((await c.setCampaignConcurrency(6)).value, 6);
+  await assert.rejects(c.setCampaignConcurrency(11), /هم‌زمانی/);
+  await assert.rejects(c.setCampaignConcurrency(0), /هم‌زمانی/);
+  let active = 0, peak = 0;
+  c.setCampaignRunnerForTests(async () => { active++; peak = Math.max(peak, active); await wait(80); active--; return { resultId: "x", qa: { level: "pass" }, cost: { usd: 0 } }; });
+  const created = await c.createCampaign({ label: "conc", limit: 12, onlyMissing: false });
+  assert.ok(await until(async () => (await c.getCampaign(created.id)).status === "done"));
+  assert.ok(peak > 2 && peak <= 6, `peak ${peak}`);
+  const back = await c.setCampaignConcurrency(null);
+  assert.deepEqual(back, { value: 2, source: "env", ceiling: 10 });
+  delete process.env.API_MAX_CONCURRENT;
+});

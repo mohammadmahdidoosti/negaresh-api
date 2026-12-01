@@ -3,11 +3,12 @@
  * POST /api/v1/content/campaigns — body: { label?, categories?: string[], limit?: number, onlyMissing?: boolean (default true),
  *   maxUsd?: number, draftModel?, briefModel?, humanizerWriter?, humanize?: boolean, humanizerQuality? }
  *   Without `categories`: every category with products, most products first.
- * GET  /api/v1/content/campaigns — all campaigns with progress.
+ * GET  /api/v1/content/campaigns — all campaigns with progress, and the concurrency now.
+ * PATCH /api/v1/content/campaigns — { concurrency: number | null }: categories at once, without a redeploy.
  */
 import { apiError, requireApiKey } from '@/lib/api/auth';
 import { readBoundedJson } from '@/lib/request-body';
-import { CampaignError, createCampaign, listCampaigns, startCampaignWorker } from '@/lib/content/campaigns';
+import { CampaignError, campaignConcurrency, createCampaign, listCampaigns, setCampaignConcurrency, startCampaignWorker } from '@/lib/content/campaigns';
 import { defaultHumanize, DRAFT_MODELS } from '@/lib/content/pipeline';
 import { QUALITY_LEVELS, type QualityLevel } from '@/lib/types';
 
@@ -73,7 +74,21 @@ export async function GET(request: Request) {
   if (denied) return denied;
   try {
     startCampaignWorker();
-    return Response.json({ ok: true, campaigns: await listCampaigns() }, { headers: { 'Cache-Control': 'no-store' } });
+    return Response.json({ ok: true, concurrency: await campaignConcurrency(), campaigns: await listCampaigns() }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** PATCH { concurrency: number | null } — how many categories campaigns run at once (null: back to the env value). */
+export async function PATCH(request: Request) {
+  const denied = requireApiKey(request);
+  if (denied) return denied;
+  const body = (await request.json().catch(() => null)) as { concurrency?: unknown } | null;
+  if (!body || !('concurrency' in body)) return apiError(400, 'invalid_body', 'concurrency (عدد یا null) لازم است.');
+  try {
+    const value = body.concurrency === null ? null : Number(body.concurrency);
+    return Response.json({ ok: true, concurrency: await setCampaignConcurrency(value) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return fail(error);
   }
