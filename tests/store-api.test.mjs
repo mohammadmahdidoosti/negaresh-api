@@ -147,3 +147,10 @@ test("twins: a missing mention of the twin page is added after the first paragra
   assert.equal(ensureTwinMention("بدون تیتر قفل صنعتی را ببینید.", ["قفل صنعتی"]), "بدون تیتر قفل صنعتی را ببینید.");
   assert.equal(brandSentences("قفل بنز خوب است. کلون هم هست. این جمله برند ندارد.\n## بنز\n- کلون، نینو", ["بنز (BENZ)", "کلون", "نینو"]), 3);
 });
+
+test("twins: the twin «قفل» is not mentioned by the page's own name «قفل صنعتی»", async () => {
+  const { ensureTwinMention } = await jiti.import("../src/lib/content/pipeline.ts");
+  const md = "## انواع قفل صنعتی\nقفل صنعتی برای درب حیاط است.";
+  const out = ensureTwinMention(md, ["قفل"], "قفل صنعتی");
+  assert.ok(out.includes("اگر دنبال قفل هستید، صفحهٔ قفل را هم ببینید."));
+});

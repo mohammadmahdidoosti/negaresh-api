@@ -726,7 +726,7 @@ async function runCategoryContentInner(
   // the exact category name must stand in the text above the list; when the model still paraphrased it, add one plain sentence
   content.above = ensureNameAbove(content.above, cat.name);
   // twins: one plain sentence that sends the reader to the other page (linked at publishing), when the text has none
-  if (twins.length) content.below = ensureTwinMention(content.below, twins);
+  if (twins.length) content.below = ensureTwinMention(content.below, twins, cat.name);
   const qa = runQa({ ...qaBase, above: content.above, below: content.below, metaTitle: content.metaTitle, metaDescription: content.metaDescription });
   if (factCheck?.ran) {
     const left = factCheck.remaining;
@@ -790,8 +790,10 @@ export function brandSentences(md: string, brands: string[]): number {
  * Twin categories: a sentence that points to each twin the text does not name yet, after the first paragraph of the
  * guide (the twin's name is linked when publishing). Pure, for tests.
  */
-export function ensureTwinMention(below: string, twins: string[]): string {
-  const missing = twins.filter(t => !` ${norm(below)} `.includes(` ${norm(t)} `));
+export function ensureTwinMention(below: string, twins: string[], ownName = ''): string {
+  // «قفل» inside «قفل صنعتی» (the page's own name) is not a mention of the twin page «قفل»
+  const text = ownName ? ` ${norm(below)} `.split(` ${norm(ownName)} `).join(' ') : ` ${norm(below)} `;
+  const missing = twins.filter(t => !text.includes(` ${norm(t)} `));
   if (!missing.length) return below;
   const sentence = missing.map(t => `اگر دنبال ${t} هستید، صفحهٔ ${t} را هم ببینید.`).join(' ');
   const lines = below.split('\n');
