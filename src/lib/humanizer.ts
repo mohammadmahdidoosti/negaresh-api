@@ -19,6 +19,36 @@ import { buildAnalysisSystemPrompt, buildAnalysisUserPrompt } from "./prompt";
 import { extractJson, validateEeatAnalysis } from "./analysis";
 import { runWritingLoop, type LlmOptions, type WritingStepHandler } from "./refinement";
 import type { EeatAnalysis, HumanizeRequest } from "./types";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+/**
+ * OpenRouter provider routing for the calls made inside a scope (a campaign's category), else from the environment:
+ * LLM_PROVIDER_ONLY="deepinfra/fp8/flex,deepinfra/fp8" (tested providers only), LLM_PROVIDER_SORT=price.
+ */
+export interface ProviderPrefs {
+  only?: string[];
+  sort?: "price" | "throughput" | "latency";
+  allowFallbacks?: boolean;
+}
+export const providerScope = new AsyncLocalStorage<ProviderPrefs>();
+
+export function providerPrefs(): ProviderPrefs {
+  const scoped = providerScope.getStore();
+  if (scoped) return scoped;
+  const only = (process.env.LLM_PROVIDER_ONLY ?? "").split(",").map(s => s.trim()).filter(Boolean);
+  const sort = process.env.LLM_PROVIDER_SORT?.trim();
+  return { ...(only.length ? { only } : {}), ...(sort === "price" || sort === "throughput" || sort === "latency" ? { sort } : {}) };
+}
+
+/** The `provider` object of an OpenRouter request. */
+export function providerField(maxInput: number, maxOutput: number, prefs: ProviderPrefs = providerPrefs()) {
+  return {
+    max_price: { prompt: maxInput, completion: maxOutput },
+    require_parameters: true,
+    ...(prefs.only?.length ? { only: prefs.only, allow_fallbacks: prefs.allowFallbacks ?? true } : {}),
+    ...(prefs.sort ? { sort: prefs.sort } : {}),
+  };
+}
 
 /** Keep streaming until the provider completes; allow one retry for transient failures. */
 const MAX_ATTEMPTS = 2;
@@ -289,7 +319,7 @@ async function callLlmOnce(
         model, ...sampling, max_tokens: options.maxTokens,
         stream: true, messages,
         ...(openRouter ? {
-          provider: { max_price: { prompt: maxInput, completion: maxOutput }, require_parameters: true },
+          provider: providerField(maxInput, maxOutput),
         } : {}),
       }),
     });

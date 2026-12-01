@@ -69,3 +69,18 @@ test("a category brief becomes the product data the pipeline reads", () => {
   assert.deepEqual(d.catalog.subcategories, [{ name: "طبقاتی استیل", count: 5 }]);
   assert.equal(d.error, undefined);
 });
+
+test("provider routing: tested providers only, cheapest first, inside a campaign's scope", async () => {
+  const { providerField, providerScope } = await jiti.import("../src/lib/humanizer.ts");
+  delete process.env.LLM_PROVIDER_ONLY;
+  delete process.env.LLM_PROVIDER_SORT;
+  assert.deepEqual(providerField(1, 5), { max_price: { prompt: 1, completion: 5 }, require_parameters: true });
+  const inScope = providerScope.run({ only: ["deepinfra/fp8/flex"], sort: "price", allowFallbacks: false }, () => providerField(1, 5));
+  assert.deepEqual(inScope, { max_price: { prompt: 1, completion: 5 }, require_parameters: true, only: ["deepinfra/fp8/flex"], allow_fallbacks: false, sort: "price" });
+  process.env.LLM_PROVIDER_ONLY = "deepinfra/fp8/flex, deepinfra/fp8";
+  process.env.LLM_PROVIDER_SORT = "price";
+  assert.deepEqual(providerField(1, 5).only, ["deepinfra/fp8/flex", "deepinfra/fp8"]);
+  assert.equal(providerField(1, 5).allow_fallbacks, true);
+  delete process.env.LLM_PROVIDER_ONLY;
+  delete process.env.LLM_PROVIDER_SORT;
+});

@@ -50,6 +50,13 @@ export async function POST(request: Request) {
         ...(typeof body.catalogFacts === 'boolean' ? { catalogFacts: body.catalogFacts } : {}),
         ...(typeof body.freeLength === 'boolean' ? { freeLength: body.freeLength } : {}),
         ...(body.autoPublish === true ? { autoPublish: true } : {}),
+        ...(Array.isArray(body.providers) && body.providers.length
+          ? {
+              providers: body.providers.filter((x): x is string => typeof x === 'string' && /^[a-z0-9._/-]{2,60}$/i.test(x)).slice(0, 12),
+              ...(body.providerSort === 'price' ? { providerSort: 'price' as const } : {}),
+              ...(body.providerFallbacks === false ? { providerFallbacks: false } : {}),
+            }
+          : {}),
         ...(typeof body.humanizerQuality === 'string' && (QUALITY_LEVELS as readonly string[]).includes(body.humanizerQuality)
           ? { humanizerQuality: body.humanizerQuality as QualityLevel }
           : {}),

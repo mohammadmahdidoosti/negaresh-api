@@ -21,6 +21,7 @@ const HEARTBEAT_MS = 30_000;
 const STALE_MS = 3 * 60_000;
 import { acquireSlot, PipelineError } from '@/lib/api/runner';
 import { defaultHumanize, runCategoryContent, type ContentRequest } from './pipeline';
+import { providerScope } from '@/lib/humanizer';
 import { PROMPT_VERSION } from './prompts';
 import { publishCategory } from './publish';
 import { getResult, kv, listResults } from './store';
@@ -40,6 +41,11 @@ export interface CampaignOptions {
   freeLength?: boolean;
   /** Publish each result to the store right after it is made (QA not failed, meta title and description present). */
   autoPublish?: boolean;
+  /** OpenRouter providers this campaign may use (provider slugs/tags), cheapest first when providerSort is 'price'. */
+  providers?: string[];
+  providerSort?: 'price';
+  /** With `providers`: false = only those, never another provider (a provider test). */
+  providerFallbacks?: boolean;
 }
 
 export interface Campaign {
@@ -383,7 +389,10 @@ async function runOne(c: Campaign, categoryId: string): Promise<void> {
       ...(typeof c.options.freeLength === 'boolean' ? { freeLength: c.options.freeLength } : {}),
       humanize: typeof c.options.humanize === 'boolean' ? c.options.humanize : defaultHumanize(),
     };
-    const result = await runner(req);
+    const prefs = c.options.providers?.length
+      ? { only: c.options.providers, ...(c.options.providerSort ? { sort: c.options.providerSort } : {}), allowFallbacks: c.options.providerFallbacks ?? true }
+      : undefined;
+    const result = prefs ? await providerScope.run(prefs, () => runner(req)) : await runner(req);
     entry.resultId = result.resultId;
     entry.qa = result.qa.level;
     entry.usd = result.cost.usd;
