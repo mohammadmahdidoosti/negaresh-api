@@ -46,6 +46,8 @@ export interface CampaignOptions {
   providerSort?: 'price';
   /** With `providers`: false = only those, never another provider (a provider test). */
   providerFallbacks?: boolean;
+  /** Strict facts for this campaign (see ContentRequest.strictFacts). */
+  strictFacts?: boolean;
 }
 
 export interface Campaign {
@@ -387,6 +389,7 @@ async function runOne(c: Campaign, categoryId: string): Promise<void> {
       ...(typeof c.options.naturalDraft === 'boolean' ? { naturalDraft: c.options.naturalDraft } : {}),
       ...(typeof c.options.catalogFacts === 'boolean' ? { catalogFacts: c.options.catalogFacts } : {}),
       ...(typeof c.options.freeLength === 'boolean' ? { freeLength: c.options.freeLength } : {}),
+      ...(typeof c.options.strictFacts === 'boolean' ? { strictFacts: c.options.strictFacts } : {}),
       humanize: typeof c.options.humanize === 'boolean' ? c.options.humanize : defaultHumanize(),
     };
     const prefs = c.options.providers?.length

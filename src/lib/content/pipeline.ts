@@ -63,6 +63,12 @@ export interface ContentRequest {
    */
   catalogFacts?: boolean;
   /**
+   * Strict facts (default CONTENT_STRICT_FACTS=on|off, off): the draft is told not to write any spec that is not in the
+   * catalog; sentences the second reviewer still flags after the repair are removed, and a claim left after that holds
+   * the result back (QA fail) instead of publishing it.
+   */
+  strictFacts?: boolean;
+  /**
    * No word target: the writer covers what the data supports, at any length (default CONTENT_FREE_LENGTH=on|off, off).
    * QA reports the length but does not flag it, and the repair never asks to shorten.
    */
@@ -75,10 +81,10 @@ export interface ContentResult {
   label?: string;
   promptVersion: string;
   category: { id: string; name: string; path: string; level: number; tier: Tier; productCount: number; url: string | null; flags: string };
-  models: { brief: string; draft: string; humanize: boolean; lengthScale?: number; humanizerWriter?: string; humanizerGuards?: string; humanizerQuality?: string; naturalDraft?: boolean; catalogFacts?: boolean; freeLength?: boolean };
+  models: { brief: string; draft: string; humanize: boolean; lengthScale?: number; humanizerWriter?: string; humanizerGuards?: string; humanizerQuality?: string; naturalDraft?: boolean; catalogFacts?: boolean; freeLength?: boolean; strictFacts?: boolean };
   data: { productSample: number; productsRead?: number; brands: Array<{ brand: string; count: number }>; specs: Record<string, string[]>; catalog?: string; fingerprint?: CatalogFingerprint; siteError?: string };
   /** Draft compared with the catalog by a second reader; findings go into the repair call. */
-  factCheck?: { ran: boolean; findings: FactFinding[]; remaining: FactFinding[] };
+  factCheck?: { ran: boolean; findings: FactFinding[]; remaining: FactFinding[]; removed?: number };
   /** How the SEO title/description were chosen (separate meta step). */
   meta?: Omit<MetaChoice, 'title' | 'description'> & { ran: boolean };
   brief: Brief & { droppedFacts: number };
@@ -350,6 +356,7 @@ async function runCategoryContentInner(
   const words = TIER_WORDS[effectiveTier];
   const isOwnL2 = l2Cat?.id === cat.id;
   const catalogFacts = (req.catalogFacts ?? process.env.CONTENT_CATALOG_FACTS !== 'off') && !!products.catalog;
+  const strictFacts = req.strictFacts ?? process.env.CONTENT_STRICT_FACTS === 'on';
   const catalog = catalogFacts && products.catalog ? catalogText(products.catalog) : undefined;
   const freeLength = req.freeLength ?? process.env.CONTENT_FREE_LENGTH !== 'off';
   const maxTokens = (freeLength ? MAX_TOKENS_FREE : MAX_TOKENS)[effectiveTier];
@@ -449,6 +456,7 @@ async function runCategoryContentInner(
     freeLength,
     natural: naturalDraft,
     ...(catalog ? { catalog, terms } : {}),
+    ...(strictFacts ? { strictFacts: true } : {}),
   };
   let draft: DraftSections | undefined = reused
     ? { above: reused.content.above, below: reused.draftBelow, metaTitle: reused.content.metaTitle, metaDescription: reused.content.metaDescription }
@@ -609,6 +617,21 @@ async function runCategoryContentInner(
     }
   }
 
+  // ---------- 3c. strict facts: remove the sentences the reviewer still flags ----------
+  if (strictFacts && factCheck?.remaining.length && draft) {
+    const cut = removeFlaggedSentences(draft, factCheck.remaining.map(f => f.quote));
+    if (cut.removed > 0) {
+      step('factcut', `حذف ${cut.removed} جملهٔ خارج از کاتالوگ`);
+      draft = cut.draft;
+      try {
+        factCheck.remaining = await checkFacts(`${draft.above}\n\n${draft.below}`);
+      } catch {
+        ctx.signal?.throwIfAborted();
+      }
+      factCheck.removed = cut.removed;
+    }
+  }
+
   // ---------- 4. humanize ----------
   const humanizerWriter = req.humanizerWriter || process.env.CONTENT_HUMANIZER_WRITER?.trim() || undefined;
   const envQuality = process.env.CONTENT_HUMANIZER_QUALITY?.trim() as QualityLevel | undefined;
@@ -719,10 +742,12 @@ async function runCategoryContentInner(
   if (factCheck?.ran) {
     const left = factCheck.remaining;
     qa.checks.push({
-      id: 'facts', level: left.length ? 'warn' : 'pass', label: 'هم‌خوانی با کاتالوگ (بازبین دوم)',
+      // strict: a claim outside the catalog that survived the repair and the cut keeps the page off the store
+      id: 'facts', level: left.length ? (strictFacts ? 'fail' : 'warn') : 'pass', label: 'هم‌خوانی با کاتالوگ (بازبین دوم)',
       detail: left.length ? left.map(f => `«${f.quote.slice(0, 80)}»: ${f.problem.slice(0, 120)}`).join(' | ') : (factCheck.findings.length ? `${factCheck.findings.length} ایراد پیدا و اصلاح شد` : undefined),
     });
-    if (left.length && qa.level === 'pass') qa.level = 'warn';
+    if (left.length && strictFacts) qa.level = 'fail';
+    else if (left.length && qa.level === 'pass') qa.level = 'warn';
   }
   const qaDraftFull = runQa({ ...qaBase, above: content.above, below: draft!.below, metaTitle: content.metaTitle, metaDescription: content.metaDescription });
 
@@ -733,7 +758,7 @@ async function runCategoryContentInner(
     ...(req.label ? { label: req.label } : {}),
     promptVersion: PROMPT_VERSION,
     category: { id: cat.id, name: cat.name, path, level: cat.level, tier: effectiveTier, productCount, url: products.live?.link ?? null, flags: cat.flags },
-    models: { brief: briefModel, draft: draftModel, humanize: humanized.applied, lengthScale: scale, naturalDraft, catalogFacts, freeLength, ...(humanizerWriter ? { humanizerWriter } : {}), ...(humanized.applied ? { humanizerGuards: guardMode, humanizerQuality } : {}) },
+    models: { brief: briefModel, draft: draftModel, humanize: humanized.applied, lengthScale: scale, naturalDraft, catalogFacts, freeLength, ...(strictFacts ? { strictFacts } : {}), ...(humanizerWriter ? { humanizerWriter } : {}), ...(humanized.applied ? { humanizerGuards: guardMode, humanizerQuality } : {}) },
     data: { productSample: products.names.length, productsRead: allNames.length, brands: products.brands, specs: products.specs, ...(catalog ? { catalog } : {}), ...(products.error ? {} : { fingerprint: fingerprintOf({ total: products.total, brands: products.brands, catalog: products.catalog }) }), ...(products.error ? { siteError: products.error } : {}) },
     ...(factCheck ? { factCheck } : {}),
     ...(meta ? { meta } : {}),
@@ -759,4 +784,47 @@ async function runCategoryContentInner(
   await saveResult(result);
   step('done', `پایان؛ کنترل کیفیت: ${qa.level}`);
   return result;
+}
+
+const sentenceKey = (s: string) => norm(s).replace(/[«»"'()\[\]*_|:،,.!؟?؛;]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * Remove every sentence (or table row / list item) that contains one of the flagged quotes. A quote is matched on
+ * normalized text; headings are never removed. Pure, for tests.
+ */
+export function removeFlaggedSentences(draft: DraftSections, quotes: string[]): { draft: DraftSections; removed: number } {
+  const keys = quotes.map(q => sentenceKey(q)).filter(k => k.length >= 12);
+  let removed = 0;
+  const hit = (s: string) => {
+    const k = sentenceKey(s);
+    return k.length > 0 && keys.some(q => k.includes(q) || (q.length > 40 && q.includes(k) && k.length >= 20));
+  };
+  const clean = (md: string) =>
+    md
+      .split('\n')
+      .map(line => {
+        if (/^\s*#/.test(line) || !line.trim()) return line;
+        if (/^\s*\|/.test(line) || /^\s*([-*]|\d+[.)])\s/.test(line)) {
+          if (hit(line)) {
+            removed += 1;
+            return null;
+          }
+          return line;
+        }
+        const parts = line.split(/(?<=[.!؟?])\s+/);
+        const kept = parts.filter(p => {
+          if (hit(p)) {
+            removed += 1;
+            return false;
+          }
+          return true;
+        });
+        return kept.length ? kept.join(' ') : null;
+      })
+      .filter((l): l is string => l !== null)
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n');
+  const above = clean(draft.above);
+  const below = clean(draft.below);
+  return { draft: { ...draft, above: above.trim() ? above : draft.above, below }, removed };
 }

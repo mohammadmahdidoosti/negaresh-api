@@ -101,7 +101,15 @@ export interface DraftInput {
   freeLength?: boolean;
   /** Market terms with definitions the store confirmed (glossary.ts). */
   terms?: Array<{ term: string; definition: string }>;
+  /** Strict facts: no number, grade, class, pressure, size or standard that is not in the catalog. */
+  strictFacts?: boolean;
 }
+
+/** For writers that fill gaps from general knowledge (e.g. DeepSeek V4.1 Flash 1017). */
+export const STRICT_FACT_RULES = `## قید سخت مشخصات فنی
+- هیچ عدد، کلاس فشار، گرید یا جنس دقیق (مثل ۳۰۴ یا ۳۱۶)، فشار کاری، سایز، دما، ولتاژ، استاندارد یا گواهی ننویس، مگر عیناً در «برگهٔ کاتالوگ» یا «واقعیت‌های قابل استناد» آمده باشد.
+- دانسته‌های عمومی صنعت را به‌صورت مشخصهٔ کالاهای این فروشگاه ننویس. به جای عدد، معیار انتخاب را بگو؛ مثلاً به جای «در کلاس ۳۰۰ و ۸۰۰ موجود است» بنویس «کلاس فشار را با فشار کاری خط مقایسه کنید».
+- اگر مطمئن نیستی چیزی در کاتالوگ هست، ننویسش.`;
 
 /** Rules that bind the writer to the counted catalog and keep general knowledge careful. */
 export const CATALOG_RULES = `## دادهٔ کاتالوگ (مرجع اصلی)
@@ -200,7 +208,7 @@ ${input.freeLength
 ===END===
 
 ## نگارش فارسی
-نیم‌فاصلهٔ استاندارد (می‌شود، دسته‌بندی‌ها، کاربردی‌ترین)، اعداد فارسی در متن، و اصطلاح لاتین فقط وقتی در بازار رایج است، یک بار در پرانتز.${input.catalog ? `\n\n${CATALOG_RULES}` : ''}${input.natural ? `\n\n${NATURAL_WRITING_RULES}` : ''}`;
+نیم‌فاصلهٔ استاندارد (می‌شود، دسته‌بندی‌ها، کاربردی‌ترین)، اعداد فارسی در متن، و اصطلاح لاتین فقط وقتی در بازار رایج است، یک بار در پرانتز.${input.catalog ? `\n\n${CATALOG_RULES}` : ''}${input.strictFacts ? `\n\n${STRICT_FACT_RULES}` : ''}${input.natural ? `\n\n${NATURAL_WRITING_RULES}` : ''}`;
 
   const user = {
     'کلمه کلیدی اصلی (نام دسته)': input.category.name,

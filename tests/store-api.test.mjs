@@ -84,3 +84,21 @@ test("provider routing: tested providers only, cheapest first, inside a campaign
   delete process.env.LLM_PROVIDER_ONLY;
   delete process.env.LLM_PROVIDER_SORT;
 });
+
+test("strict facts: flagged sentences, rows and list items are removed, headings stay", async () => {
+  const { removeFlaggedSentences } = await jiti.import("../src/lib/content/pipeline.ts");
+  const draft = {
+    above: "شیر صنعتی جریان را قطع و وصل می‌کند. گلوب‌ولو در کلاس‌های ۳۰۰ و ۸۰۰ موجود است.",
+    below: "## انتخاب شیر\nبدنه از استیل است. بدنهٔ فولادی و استنلس استیل ۳۰۴ و ۳۱۶ برای سیالات فرآیندی مناسب است.\n\n- فشار ۲ پوند برای شیر قطع‌کن گاز کافی است\n- سایز را با لوله مقایسه کنید\n\n| مدل | فشار |\n|---|---|\n| X | فشار ۲ پوند برای شیر قطع‌کن گاز کافی است |",
+    metaTitle: "t",
+    metaDescription: "d",
+  };
+  const out = removeFlaggedSentences(draft, ["گلوب‌ولو در کلاس‌های ۳۰۰ و ۸۰۰ موجود است", "بدنهٔ فولادی و استنلس استیل ۳۰۴ و ۳۱۶ برای سیالات فرآیندی", "فشار ۲ پوند برای شیر قطع‌کن گاز"]);
+  assert.equal(out.removed, 4);
+  assert.equal(out.draft.above, "شیر صنعتی جریان را قطع و وصل می‌کند.");
+  assert.ok(out.draft.below.includes("## انتخاب شیر"));
+  assert.ok(out.draft.below.includes("بدنه از استیل است."));
+  assert.ok(!out.draft.below.includes("۳۱۶"));
+  assert.ok(out.draft.below.includes("- سایز را با لوله مقایسه کنید"));
+  assert.ok(!out.draft.below.includes("پوند"));
+});

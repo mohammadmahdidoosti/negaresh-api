@@ -49,6 +49,7 @@ export async function POST(request: Request) {
         ...(typeof body.naturalDraft === 'boolean' ? { naturalDraft: body.naturalDraft } : {}),
         ...(typeof body.catalogFacts === 'boolean' ? { catalogFacts: body.catalogFacts } : {}),
         ...(typeof body.freeLength === 'boolean' ? { freeLength: body.freeLength } : {}),
+        ...(typeof body.strictFacts === 'boolean' ? { strictFacts: body.strictFacts } : {}),
         ...(body.autoPublish === true ? { autoPublish: true } : {}),
         ...(Array.isArray(body.providers) && body.providers.length
           ? {
