@@ -27,6 +27,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
  */
 export interface ProviderPrefs {
   only?: string[];
+  /** Try these providers in this order (OpenRouter `order`); used instead of `sort`. */
+  order?: string[];
   sort?: "price" | "throughput" | "latency";
   allowFallbacks?: boolean;
 }
@@ -34,7 +36,8 @@ export const providerScope = new AsyncLocalStorage<ProviderPrefs>();
 
 /**
  * Per-model approved providers: LLM_PROVIDER_ROUTES="deepseek/deepseek-v4-flash-0731=relace/fp4|wafer/us; other/model=x|y".
- * Only that model is routed (cheapest first); every other model keeps OpenRouter's default routing.
+ * Only that model is routed, in the listed order (first = preferred; OpenRouter's price sort looks at the input price
+ * only, while our cost is mostly output); every other model keeps OpenRouter's default routing.
  */
 export function routeFor(model: string, raw = process.env.LLM_PROVIDER_ROUTES ?? ""): string[] | undefined {
   for (const part of raw.split(";")) {
@@ -51,7 +54,7 @@ export function providerPrefs(model?: string): ProviderPrefs {
   const scoped = providerScope.getStore();
   if (scoped) return scoped;
   const routed = model ? routeFor(model) : undefined;
-  if (routed) return { only: routed, sort: "price", allowFallbacks: true };
+  if (routed) return { only: routed, order: routed, allowFallbacks: true };
   const only = (process.env.LLM_PROVIDER_ONLY ?? "").split(",").map(s => s.trim()).filter(Boolean);
   const sort = process.env.LLM_PROVIDER_SORT?.trim();
   return { ...(only.length ? { only } : {}), ...(sort === "price" || sort === "throughput" || sort === "latency" ? { sort } : {}) };
@@ -63,7 +66,7 @@ export function providerField(maxInput: number, maxOutput: number, prefs: Provid
     max_price: { prompt: maxInput, completion: maxOutput },
     require_parameters: true,
     ...(prefs.only?.length ? { only: prefs.only, allow_fallbacks: prefs.allowFallbacks ?? true } : {}),
-    ...(prefs.sort ? { sort: prefs.sort } : {}),
+    ...(prefs.order?.length ? { order: prefs.order } : prefs.sort ? { sort: prefs.sort } : {}),
   };
 }
 

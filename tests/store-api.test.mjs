@@ -86,13 +86,15 @@ test("provider routing: tested providers only, cheapest first, inside a campaign
 });
 
 test("per-model provider routes: only the named model is limited to its approved providers", async () => {
-  const { routeFor, providerPrefs } = await jiti.import("../src/lib/humanizer.ts");
+  const { routeFor, providerPrefs, providerField } = await jiti.import("../src/lib/humanizer.ts");
   const raw = "deepseek/deepseek-v4-flash-0731=relace/fp4|wafer/us; x/y=a";
   assert.deepEqual(routeFor("deepseek/deepseek-v4-flash-0731", raw), ["relace/fp4", "wafer/us"]);
   assert.deepEqual(routeFor("x/y", raw), ["a"]);
   assert.equal(routeFor("openai/gpt-5.6-luna", raw), undefined);
   process.env.LLM_PROVIDER_ROUTES = raw;
-  assert.deepEqual(providerPrefs("deepseek/deepseek-v4-flash-0731"), { only: ["relace/fp4", "wafer/us"], sort: "price", allowFallbacks: true });
+  assert.deepEqual(providerPrefs("deepseek/deepseek-v4-flash-0731"), { only: ["relace/fp4", "wafer/us"], order: ["relace/fp4", "wafer/us"], allowFallbacks: true });
+  // the listed order is sent as `order` (not a price sort, which looks at the input price only)
+  { const f = providerField(1, 5, providerPrefs("deepseek/deepseek-v4-flash-0731")); assert.deepEqual(f.order, ["relace/fp4", "wafer/us"]); assert.equal(f.sort, undefined); }
   assert.deepEqual(providerPrefs("google/gemini-3.8-flash"), {});
   delete process.env.LLM_PROVIDER_ROUTES;
 });
@@ -185,4 +187,24 @@ test("profiles of the new store groups load and are valid", async () => {
     assert.deepEqual(p.brands_in_store, []);
     assert.ok(["formal", "standard"].includes(p.humanizer.voice));
   }
+});
+
+test("usage ledger: one shared connection, per-run summary, budget limit still enforced", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const before = process.env.LLM_USAGE_DB;
+  process.env.LLM_USAGE_DB = join(mkdtempSync(join(tmpdir(), "ledger-")), "u.sqlite");
+  const L = await jiti.import("../src/lib/usage-ledger.ts");
+  const a = L.reserveAttempt("run-a", "content-draft", 1, "m", 0.01);
+  L.recordMetadata(a, { cost: 0.004, promptTokens: 10, completionTokens: 20, provider: "Relace" });
+  L.finishAttempt(a, "done", 1000, 200);
+  L.reserveAttempt("run-b", "content-brief", 1, "m", 0.02);
+  assert.equal(L.usageSummary("run-a").knownCostUsd, 0.004);
+  assert.equal(L.usageByStage("run-a")[0].stage, "content-draft");
+  process.env.LLM_BUDGET_USD = "0.03";
+  assert.throws(() => L.reserveAttempt("run-c", "content-meta", 1, "m", 0.01), /بودجه/);
+  assert.ok(L.reserveAttempt("run-c", "content-meta", 1, "m", 0.005)); // 0.004 + 0.02 + 0.005 ≤ 0.03
+  delete process.env.LLM_BUDGET_USD;
+  if (before === undefined) delete process.env.LLM_USAGE_DB; else process.env.LLM_USAGE_DB = before;
 });
