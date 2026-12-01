@@ -5,7 +5,8 @@
  *   categories with automatic publishing.
  */
 import { requireApiKey } from '@/lib/api/auth';
-import { dailyStatus, missingCategories, runDaily, syncTaxonomy } from '@/lib/content/daily';
+import { dailyStatus, missingCategories, runDaily, syncFromStore, syncTaxonomy } from '@/lib/content/daily';
+import { storeApiConfigured } from '@/lib/content/storeApi';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,6 +26,11 @@ export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as { action?: string; confirm?: boolean; maxUsd?: number; label?: string; limit?: number };
   try {
     if (body.action === 'sync') {
+      // with the store's content API: only the categories that need content (light), no campaign is queued
+      if (storeApiConfigured()) {
+        const { ids, ...sync } = await syncFromStore();
+        return Response.json({ ok: true, sync, needing: ids.length, sample: ids.slice(0, 20) });
+      }
       const sync = await syncTaxonomy();
       return Response.json({ ok: true, sync, missing: (await missingCategories()).length });
     }
