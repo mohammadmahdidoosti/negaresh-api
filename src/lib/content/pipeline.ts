@@ -17,7 +17,7 @@ import { chooseMeta, metaMessages, parseMetaCandidates, type MetaChoice } from '
 import { termsFor, VERIFIED_TERMS } from './glossary';
 import { briefMessages, draftMessages, factCheckMessages, formatDraft, normalizeHeadings, parseBrief, parseDraft, parseFactFindings, PROMPT_VERSION, repairMessages, zwnjMessages, type Brief, type DraftSections, type FactFinding } from './prompts';
 import { repeatedSentences, runQa, type QaCheck, type QaLevel } from './qa';
-import { fetchProductData } from './site';
+import { fetchProductData, twinsOf } from './site';
 import { getResult, kv, saveResult } from './store';
 import {
   allKnownBrands,
@@ -76,7 +76,7 @@ export interface ContentResult {
   promptVersion: string;
   category: { id: string; name: string; path: string; level: number; tier: Tier; productCount: number; url: string | null; flags: string };
   models: { brief: string; draft: string; humanize: boolean; lengthScale?: number; humanizerWriter?: string; humanizerGuards?: string; humanizerQuality?: string; naturalDraft?: boolean; catalogFacts?: boolean; freeLength?: boolean };
-  data: { productSample: number; productsRead?: number; brands: Array<{ brand: string; count: number }>; specs: Record<string, string[]>; catalog?: string; fingerprint?: CatalogFingerprint; siteError?: string };
+  data: { twins?: string[]; productSample: number; productsRead?: number; brands: Array<{ brand: string; count: number }>; specs: Record<string, string[]>; catalog?: string; fingerprint?: CatalogFingerprint; siteError?: string };
   /** Draft compared with the catalog by a second reader; findings go into the repair call. */
   factCheck?: { ran: boolean; findings: FactFinding[]; remaining: FactFinding[] };
   /** How the SEO title/description were chosen (separate meta step). */
@@ -437,6 +437,8 @@ async function runCategoryContentInner(
   const draftBrief = catalogFacts
     ? { ...cleanBrief, brands: [...cleanBrief.brands, ...products.brands.slice(0, 8).filter(b => !cleanBrief.brands.some(x => norm(x.name) === norm(b.brand))).map(b => ({ name: b.brand, evidence: 'کاتالوگ' }))] }
     : cleanBrief;
+  // categories with the same products (the store puts a product in every category its meaning fits): own angle
+  const twins = (await twinsOf(products.live?.wpId, ctx.signal).catch(() => [])).map(t => t.name).filter(t => norm(t) !== norm(cat.name));
   const draftInput = {
     category: briefInput.category,
     industry: [l1Cat.name, l2Cat && !isOwnL2 ? l2Cat.name : null].filter(Boolean).join(' / '),
@@ -449,6 +451,7 @@ async function runCategoryContentInner(
     freeLength,
     natural: naturalDraft,
     ...(catalog ? { catalog, terms } : {}),
+    ...(twins.length ? { twins } : {}),
   };
   let draft: DraftSections | undefined = reused
     ? { above: reused.content.above, below: reused.draftBelow, metaTitle: reused.content.metaTitle, metaDescription: reused.content.metaDescription }
@@ -696,6 +699,7 @@ async function runCategoryContentInner(
         families: products.catalog?.families.slice(0, 6).map(f => `${f.family} (${f.count})`) ?? [],
         hub: effectiveTier === 'hub',
         types: hubTypes,
+        ...(twins.length ? { twins } : {}),
       }), { model: briefModel, maxTokens: 2500, temperature: 0.7, stage: 'content-meta', useFallback: false, ...caps() }, ctx);
       candidates = parseMetaCandidates(raw);
     } catch {
@@ -734,7 +738,7 @@ async function runCategoryContentInner(
     promptVersion: PROMPT_VERSION,
     category: { id: cat.id, name: cat.name, path, level: cat.level, tier: effectiveTier, productCount, url: products.live?.link ?? null, flags: cat.flags },
     models: { brief: briefModel, draft: draftModel, humanize: humanized.applied, lengthScale: scale, naturalDraft, catalogFacts, freeLength, ...(humanizerWriter ? { humanizerWriter } : {}), ...(humanized.applied ? { humanizerGuards: guardMode, humanizerQuality } : {}) },
-    data: { productSample: products.names.length, productsRead: allNames.length, brands: products.brands, specs: products.specs, ...(catalog ? { catalog } : {}), ...(products.error ? {} : { fingerprint: fingerprintOf({ total: products.total, brands: products.brands, catalog: products.catalog }) }), ...(products.error ? { siteError: products.error } : {}) },
+    data: { ...(twins.length ? { twins } : {}), productSample: products.names.length, productsRead: allNames.length, brands: products.brands, specs: products.specs, ...(catalog ? { catalog } : {}), ...(products.error ? {} : { fingerprint: fingerprintOf({ total: products.total, brands: products.brands, catalog: products.catalog }) }), ...(products.error ? { siteError: products.error } : {}) },
     ...(factCheck ? { factCheck } : {}),
     ...(meta ? { meta } : {}),
     brief: cleanBrief,

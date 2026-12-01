@@ -101,6 +101,19 @@ export interface DraftInput {
   freeLength?: boolean;
   /** Market terms with definitions the store confirmed (glossary.ts). */
   terms?: Array<{ term: string; definition: string }>;
+  /** Categories with the same products (twins): this page takes its own angle (TWIN_RULES). */
+  twins?: string[];
+}
+
+/** A category whose products are the same as another's («قفل» / «قفل صنعتی»): the two pages must not read alike. */
+export function twinRules(name: string, twins: string[]): string {
+  const list = twins.map(t => `«${t}»`).join('، ');
+  return `## دسته‌های هم‌کالا
+دستهٔ ${list} در همین فروشگاه همین کالاها را دارد. متن «${name}» باید آشکارا با آن فرق کند:
+- زاویه را از نام «${name}» بگیر، نه از فهرست کالاها. اگر این نام کلی‌تر است، کلی بنویس: انواع، کاربردها و راهنمای انتخاب. اگر صفتی دارد (مثلاً صنعتی، عمده، خارجی، دست‌دوم، خانگی)، تیترها و بیشتر متن دربارهٔ همان صفت باشد: محیط کار، استحکام و استاندارد، خرید عمده و تأمین، برندهای وارداتی، و مانند این‌ها.
+- برندها و بازهٔ قیمت را فقط در یک جملهٔ کوتاه و از زاویهٔ همین دسته بیاور؛ فهرست برندها را بلند نکن.
+- یک جمله با نام دقیق ${list} بیاور که خواننده را به آن صفحه راهنمایی کند (مثلاً «برای محیط کارگاه و کارخانه، قفل صنعتی را ببینید»).
+- نام ${list} را در تیترها، جملهٔ اول و عنوان سئو نیاور.`;
 }
 
 /** Rules that bind the writer to the counted catalog and keep general knowledge careful. */
@@ -200,7 +213,7 @@ ${input.freeLength
 ===END===
 
 ## نگارش فارسی
-نیم‌فاصلهٔ استاندارد (می‌شود، دسته‌بندی‌ها، کاربردی‌ترین)، اعداد فارسی در متن، و اصطلاح لاتین فقط وقتی در بازار رایج است، یک بار در پرانتز.${input.catalog ? `\n\n${CATALOG_RULES}` : ''}${input.natural ? `\n\n${NATURAL_WRITING_RULES}` : ''}`;
+نیم‌فاصلهٔ استاندارد (می‌شود، دسته‌بندی‌ها، کاربردی‌ترین)، اعداد فارسی در متن، و اصطلاح لاتین فقط وقتی در بازار رایج است، یک بار در پرانتز.${input.catalog ? `\n\n${CATALOG_RULES}` : ''}${input.twins?.length ? `\n\n${twinRules(input.category.name, input.twins)}` : ''}${input.natural ? `\n\n${NATURAL_WRITING_RULES}` : ''}`;
 
   const user = {
     'کلمه کلیدی اصلی (نام دسته)': input.category.name,

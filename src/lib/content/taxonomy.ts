@@ -269,14 +269,15 @@ export function wpTermIdOf(id: string): number | undefined {
   return wpIdMap.get(id) ?? (/^w\d+$/.test(id) ? Number(id.slice(1)) : undefined);
 }
 
-export function applyOverlay(o: TaxonomyOverlay): { counts: number; added: number } {
+export function applyOverlay(o: TaxonomyOverlay): { counts: number; added: number; moved: number } {
   return applyOverlayTo(load(), o);
 }
 
-function applyOverlayTo(s: Store, o: TaxonomyOverlay): { counts: number; added: number } {
+function applyOverlayTo(s: Store, o: TaxonomyOverlay): { counts: number; added: number; moved: number } {
   for (const [id, wp] of Object.entries(o.wpIds ?? {})) wpIdMap.set(id, wp);
   let counts = 0;
   let added = 0;
+  let moved = 0;
   for (const [id, n] of Object.entries(o.counts)) {
     const c = s.byId.get(id);
     if (c && c.products !== n) {
@@ -292,6 +293,14 @@ function applyOverlayTo(s: Store, o: TaxonomyOverlay): { counts: number; added: 
         known.products = a.products;
         counts += 1;
       }
+      // a live category placed under a better parent by a later sync (its real ancestors were read)
+      if (known.flags === 'LIVE_SYNC' && (known.parent !== a.parent || known.level !== a.level)) {
+        if (known.parent) s.children.set(known.parent, (s.children.get(known.parent) ?? []).filter(c => c.id !== known.id));
+        known.parent = a.parent;
+        known.level = a.level;
+        if (a.parent) s.children.set(a.parent, [...(s.children.get(a.parent) ?? []), known]);
+        moved += 1;
+      }
       continue;
     }
     if (s.bySlug.has(norm(a.slug))) continue;
@@ -303,7 +312,7 @@ function applyOverlayTo(s: Store, o: TaxonomyOverlay): { counts: number; added: 
     if (cat.parent) s.children.set(cat.parent, [...(s.children.get(cat.parent) ?? []), cat]);
     added += 1;
   }
-  return { counts, added };
+  return { counts, added, moved };
 }
 
 /** Category whose store term id is `wp` (recorded by a sync, or an added «w<id>» category). */

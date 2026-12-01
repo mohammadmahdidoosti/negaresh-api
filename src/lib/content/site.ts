@@ -267,3 +267,22 @@ export async function fetchProductData(slug: string, knownBrands: string[], sign
   if (!value.error) cache.set(key, { at: Date.now(), value });
   return value;
 }
+
+/**
+ * Twins of a category: categories the store lists with the same parent and product count (see twinGroups), confirmed
+ * by the same product count and price range in the store's brief. Their names, so the text takes its own angle.
+ */
+export async function twinsOf(wpId: number | undefined, signal?: AbortSignal): Promise<Array<{ wpId: number; name: string }>> {
+  if (!wpId || !storeApiConfigured()) return [];
+  const client = await kv().catch(() => null);
+  const raw = client ? await client.hGet('store:twins', String(wpId)).catch(() => null) : null;
+  const others = raw ? (JSON.parse(raw) as number[]).slice(0, 4) : [];
+  if (!others.length) return [];
+  const briefs = await categoryBriefs([wpId, ...others], signal);
+  const own = briefs.get(wpId);
+  if (!own) return [];
+  return others
+    .map(id => briefs.get(id))
+    .filter((b): b is BriefItem => !!b && b.count === own.count && b.price_min === own.price_min && b.price_max === own.price_max)
+    .map(b => ({ wpId: b.id, name: decodeName(b.name) }));
+}

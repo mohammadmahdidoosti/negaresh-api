@@ -96,3 +96,44 @@ test("per-model provider routes: only the named model is limited to its approved
   assert.deepEqual(providerPrefs("google/gemini-3.8-flash"), {});
   delete process.env.LLM_PROVIDER_ROUTES;
 });
+
+test("store sync: unknown parents are read and placed, earlier live categories are placed again, twins are grouped", async () => {
+  const { buildStoreOverlay, twinGroups } = await jiti.import("../src/lib/content/daily.ts");
+  const byWp = { 29106: undefined, 1: { id: "1600", level: 1 }, 63151: { id: "w63151", level: 1 } };
+  const lookup = { byWp: n => byWp[n], bySlug: () => undefined, byPath: () => undefined };
+  const items = [
+    { id: 40348, name: "قفل", slug: "qofl", parent: 29106, count: 816 },
+    { id: 40280, name: "قفل صنعتی", slug: "qofl-s", parent: 29106, count: 816 },
+    { id: 63151, name: "کابل قفل", slug: "kabl", parent: 500, count: 97 },
+  ];
+  const ancestors = [
+    { id: 29106, name: "قفل و یراق‌آلات", slug: "yaraq", parent: 1, count: 0 },
+    { id: 500, name: "قفل موتور", slug: "motor", parent: 1, count: 0 },
+  ];
+  const { overlay, ids } = buildStoreOverlay(items, lookup, ancestors);
+  assert.deepEqual(ids, ["w40348", "w40280", "w63151"]);
+  const by = Object.fromEntries(overlay.added.map(a => [a.id, a]));
+  assert.equal(by.w29106.parent, "1600");
+  assert.equal(by.w29106.level, 2);
+  assert.equal(by.w40348.parent, "w29106");
+  assert.equal(by.w40348.level, 3);
+  assert.equal(by.w63151.parent, "w500");
+  assert.equal(by.w63151.level, 3);
+  const t = twinGroups([...items, { id: 9, parent: 29106, count: 3 }, { id: 10, parent: 29106, count: 3 }]);
+  assert.deepEqual(t.get(40348), [40280]);
+  assert.deepEqual(t.get(40280), [40348]);
+  assert.equal(t.has(63151), false);
+  assert.equal(t.has(9), false);
+});
+
+test("twin categories: the draft and meta prompts give this page its own angle and name the other page", async () => {
+  const { twinRules } = await jiti.import("../src/lib/content/prompts.ts");
+  const { metaMessages } = await jiti.import("../src/lib/content/meta.ts");
+  const r = twinRules("قفل", ["قفل صنعتی"]);
+  assert.ok(r.includes("«قفل صنعتی»"));
+  assert.ok(r.includes("زاویه را از نام «قفل»"));
+  const m = metaMessages({ name: "قفل", path: "x", above: "y", brands: [], facts: [], families: [], twins: ["قفل صنعتی"] });
+  assert.ok(JSON.stringify(m).includes("کلمهٔ کلیدی این صفحه فقط «قفل»"));
+  const plain = metaMessages({ name: "قفل", path: "x", above: "y", brands: [], facts: [], families: [] });
+  assert.ok(!JSON.stringify(plain).includes("همین کالاها را دارد"));
+});

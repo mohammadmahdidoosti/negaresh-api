@@ -111,32 +111,74 @@ type Known = { id: string; level: number } | undefined;
  * A known category (by term id, then slug) gets its count; an unknown one becomes «w<term id>» under its parent —
  * the parent by term id, or else the deepest ancestor found by the store's path of names.
  */
+export interface StoreTerm {
+  id: number;
+  name: string;
+  slug: string;
+  parent: number;
+  count: number;
+  path?: string[];
+}
+
 export function buildStoreOverlay(
   items: NeedingItem[],
   lookup: { byWp: (wp: number) => Known; bySlug: (slug: string) => Known; byPath: (names: string[]) => Known },
+  /** Ancestors of the listed categories that the taxonomy does not know yet (read from the store, light). */
+  ancestors: StoreTerm[] = [],
 ): { overlay: TaxonomyOverlay; ids: string[] } {
   const counts: Record<string, number> = {};
   const wpIds: Record<string, number> = {};
   const added: TaxonomyOverlay['added'] = [];
   const ids: string[] = [];
-  const mine = new Map<number, { id: string; level: number }>();
-  for (const it of items) {
-    const slug = safeDecodeSlug(it.slug);
-    const known = lookup.byWp(it.id) ?? lookup.bySlug(slug);
-    if (known) {
-      counts[known.id] = it.count;
-      wpIds[known.id] = it.id;
-      ids.push(known.id);
-      continue;
+  const terms = new Map<number, StoreTerm>([...ancestors, ...items].map(t => [t.id, t]));
+  const listed = new Set(items.map(i => i.id));
+  const resolved = new Map<number, { id: string; level: number } | null>();
+  const resolve = (t: StoreTerm, depth = 0): { id: string; level: number } | null => {
+    if (resolved.has(t.id)) return resolved.get(t.id)!;
+    if (depth > 12) return null;
+    const known = lookup.byWp(t.id) ?? lookup.bySlug(safeDecodeSlug(t.slug));
+    // a category of the taxonomy file is final; one added by an earlier sync («w…») is placed again (better parent)
+    if (known && !known.id.startsWith('w')) {
+      if (listed.has(t.id)) counts[known.id] = t.count;
+      wpIds[known.id] = t.id;
+      resolved.set(t.id, known);
+      return known;
     }
-    const parent = it.parent ? (mine.get(it.parent) ?? lookup.byWp(it.parent) ?? (it.path?.length ? lookup.byPath(it.path) : undefined)) : undefined;
-    const me = { id: `w${it.id}`, level: parent ? parent.level + 1 : (it.path?.length ?? 0) + 1 };
-    mine.set(it.id, me);
-    added.push({ id: me.id, name: decode(it.name), level: me.level, parent: parent?.id ?? null, slug, products: it.count });
-    wpIds[me.id] = it.id;
-    ids.push(me.id);
+    const parentTerm = t.parent ? terms.get(t.parent) : undefined;
+    const parent = t.parent
+      ? ((parentTerm ? resolve(parentTerm, depth + 1) : null) ?? lookup.byWp(t.parent) ?? (t.path?.length ? lookup.byPath(t.path) : undefined) ?? null)
+      : null;
+    const me = { id: `w${t.id}`, level: parent ? parent.level + 1 : (t.path?.length ?? 0) + 1 };
+    resolved.set(t.id, me);
+    added.push({ id: me.id, name: decode(t.name), level: me.level, parent: parent?.id ?? null, slug: safeDecodeSlug(t.slug), products: t.count });
+    wpIds[me.id] = t.id;
+    return me;
+  };
+  for (const it of items) {
+    const r = resolve(it);
+    if (r) ids.push(r.id);
   }
   return { overlay: { at: new Date().toISOString(), counts, added, wpIds }, ids };
+}
+
+/**
+ * Categories listed by the store whose content would otherwise come out alike: the same parent and the same number
+ * of products (the crawler puts a product in every category its meaning fits, e.g. «قفل» and «قفل صنعتی»).
+ * Store term id → the other term ids of its group. Pure, for tests.
+ */
+export function twinGroups(items: Array<Pick<NeedingItem, 'id' | 'parent' | 'count'>>, minCount = 5): Map<number, number[]> {
+  const groups = new Map<string, number[]>();
+  for (const it of items) {
+    if (it.count < minCount) continue;
+    const key = `${it.parent}|${it.count}`;
+    groups.set(key, [...(groups.get(key) ?? []), it.id]);
+  }
+  const out = new Map<number, number[]>();
+  for (const ids of groups.values()) {
+    if (ids.length < 2 || ids.length > 6) continue;
+    for (const id of ids) out.set(id, ids.filter(x => x !== id));
+  }
+  return out;
 }
 
 const safeDecodeSlug = (s: string) => {
@@ -162,25 +204,69 @@ export function mergeOverlay(base: TaxonomyOverlay | null, add: TaxonomyOverlay)
 export const STORE_LINKS = 'store:links';
 
 /** Read the store's list of categories that need content and bring the taxonomy up to date with it. */
+export const STORE_TWINS = 'store:twins';
+
+/** Ancestors the taxonomy does not know, read in batches of 100 from the store (a few light requests). */
+async function unknownAncestors(items: NeedingItem[]): Promise<StoreTerm[]> {
+  const have = new Set(items.map(i => i.id));
+  const out: StoreTerm[] = [];
+  let want = [...new Set(items.map(i => i.parent).filter(p => p && !have.has(p) && !categoryByWpId(p)))];
+  for (let level = 0; level < 8 && want.length; level++) {
+    const next: number[] = [];
+    for (let i = 0; i < want.length; i += 100) {
+      const chunk = want.slice(i, i + 100);
+      const r = await wpGet<StoreTerm[]>(`/wp-json/wp/v2/product_cat?include=${chunk.join(',')}&per_page=100&_fields=id,name,slug,parent,count`);
+      if (r.status !== 200 || !Array.isArray(r.data)) continue;
+      for (const t of r.data) {
+        have.add(t.id);
+        out.push(t);
+        if (t.parent && !have.has(t.parent) && !categoryByWpId(t.parent)) next.push(t.parent);
+      }
+    }
+    want = [...new Set(next)];
+  }
+  return out;
+}
+
+/** Read the store's list of categories that need content and bring the taxonomy up to date with it. */
 export async function syncFromStore() {
   const { total, items } = await categoriesNeedingContent();
   const known = (c: { id: string; level: number } | undefined) => (c ? { id: c.id, level: c.level } : undefined);
-  const { overlay, ids } = buildStoreOverlay(items, {
-    byWp: wp => known(categoryByWpId(wp)),
-    bySlug: slug => known(categoryBySlug(slug)),
-    byPath: names => known(categoryByPath(names)),
+  const ancestors = await unknownAncestors(items).catch(error => {
+    console.error('[daily] ancestors', error instanceof Error ? error.message : error);
+    return [] as StoreTerm[];
   });
+  const { overlay, ids } = buildStoreOverlay(
+    items,
+    { byWp: wp => known(categoryByWpId(wp)), bySlug: slug => known(categoryBySlug(slug)), byPath: names => known(categoryByPath(names)) },
+    ancestors,
+  );
   const client = await kv();
   const raw = client ? await client.get(OVERLAY_KEY).catch(() => null) : null;
   const merged = mergeOverlay(raw ? (JSON.parse(raw) as TaxonomyOverlay) : null, overlay);
   writeOverlayFile(merged);
+  const twins = twinGroups(items);
   if (client) {
     await client.set(OVERLAY_KEY, JSON.stringify(merged));
     const links = Object.fromEntries(items.filter(i => i.link).map(i => [String(i.id), i.link!]));
     if (Object.keys(links).length) await client.hSet(STORE_LINKS, links);
+    await client.del(STORE_TWINS);
+    if (twins.size) await client.hSet(STORE_TWINS, Object.fromEntries([...twins].map(([k, v]) => [String(k), JSON.stringify(v)])));
   }
   const applied = applyOverlay(merged);
-  return { at: overlay.at, source: 'store-api', needing: total, read: items.length, added: overlay.added.length, countsChanged: applied.counts, ids };
+  return {
+    at: overlay.at,
+    source: 'store-api',
+    needing: total,
+    read: items.length,
+    added: overlay.added.length,
+    ancestorsRead: ancestors.length,
+    withoutParent: overlay.added.filter(a => !a.parent).length,
+    twins: twins.size,
+    countsChanged: applied.counts,
+    moved: applied.moved,
+    ids,
+  };
 }
 
 /** Categories with products and no current content, not already waiting in another campaign; most products first. */

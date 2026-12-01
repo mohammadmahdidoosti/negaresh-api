@@ -147,7 +147,7 @@ export function chooseMeta(input: { titles: string[]; descriptions: string[]; na
   };
 }
 
-export function metaMessages(input: { name: string; path: string; above: string; brands: string[]; facts: string[]; families: string[]; hub?: boolean; types?: string[] }) {
+export function metaMessages(input: { name: string; path: string; above: string; brands: string[]; facts: string[]; families: string[]; hub?: boolean; types?: string[]; twins?: string[] }) {
   const max = suffixOn() ? TITLE_MAX - SITE_SUFFIX.length : TITLE_MAX;
   const system = `تو متخصص سئوی فروشگاه «کاروان صنعت» هستی. برای صفحهٔ دستهٔ محصول «${input.name}» عنوان سئو (title) و توضیح متا (meta description) بنویس.
 قواعد عنوان (هر کدام):
@@ -158,7 +158,7 @@ export function metaMessages(input: { name: string; path: string; above: string;
 قواعد توضیح متا (هر کدام):
 - ${DESC_MIN} تا ${DESC_MAX} نویسه (این مهم است؛ بشمار).
 - نام دسته، یک یا دو برند اصلی، یک واقعیت مشخص از داده (مثلاً بازهٔ سایز یا نوع‌ها) و دعوت کوتاه به خرید، استعلام قیمت یا مشاوره از کاروان صنعت.
-ممنوع در هر دو: تخفیف، ارزان، بهترین، برترین، ارسال رایگان، اغراق، عدد قیمت؛ هر برند یا عددی که در داده نیست.
+${input.twins?.length ? `- دستهٔ ${input.twins.map(t => `«${t}»`).join('، ')} همین کالاها را دارد: کلمهٔ کلیدی این صفحه فقط «${input.name}» است؛ نام آن دسته و عبارت مشترک با آن را در عنوان و توضیح نیاور و تمایز را از معنای «${input.name}» بگیر.\n` : ''}ممنوع در هر دو: تخفیف، ارزان، بهترین، برترین، ارسال رایگان، اغراق، عدد قیمت؛ هر برند یا عددی که در داده نیست.
 فقط JSON (بدون توضیح و بدون \`\`\`): {"titles": ["۴ گزینهٔ متفاوت"], "descriptions": ["۴ گزینهٔ متفاوت"]}`;
   const user = JSON.stringify(
     {
