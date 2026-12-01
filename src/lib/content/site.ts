@@ -167,13 +167,41 @@ export function extractFacts(names: string[], knownBrands: string[]) {
   };
 }
 
+/**
+ * The store's brand field holds many generic words the crawler took for brands («میکسر (Mixer)»، «کلاسیک»، «سرامیک»).
+ * A brand that is one of these words is not a brand.
+ */
+const GENERIC_BRAND_WORDS = new Set(
+  [
+    'کلاسیک', 'مدرن', 'لاکچری', 'لوکس', 'صنعتی', 'ایندستریال', 'یونیورسال', 'میکسر', 'هوریزونتال', 'سرامیک', 'فابریک',
+    'پلاستیک', 'هولدر', 'باکس', 'متال', 'فلاور', 'بلند', 'پارتی باکس', 'کریسمس', 'اورجینال', 'طرح', 'استاندارد', 'پرو',
+    'پلاس', 'مینی', 'ماکسی', 'اسپرت', 'دیجیتال', 'هوشمند', 'اتوماتیک', 'فلزی', 'چوبی', 'استیل', 'گلد', 'سیلور', 'وینتیج',
+    'رویال', 'پریمیوم', 'سوپر', 'اکسترا', 'نیو', 'جدید', 'ویژه', 'سفارشی', 'دستی', 'برقی', 'شارژی', 'کرافت', 'گل',
+    'classic', 'modern', 'luxury', 'industrial', 'universal', 'mixer', 'horizontal', 'ceramic', 'fabric', 'plastic', 'holder',
+    'box', 'metal', 'flower', 'blend', 'partybox', 'christmas', 'original', 'standard', 'pro', 'plus', 'mini', 'sport',
+    'digital', 'smart', 'automatic', 'steel', 'gold', 'silver', 'vintage', 'royal', 'premium', 'super', 'extra', 'new',
+  ].map(w => norm(w)),
+);
+
+export function isGenericBrand(brand: string, context: string[] = []): boolean {
+  const fa = norm(brand.replace(/\(.*?\)/g, ''));
+  const en = norm((brand.match(/\(([^)]+)\)/)?.[1] ?? '').trim());
+  if (!fa && !en) return true;
+  void context; // a category named after a brand («پمپ پنتاکس») must keep that brand: no rule on its own words
+  return GENERIC_BRAND_WORDS.has(fa) || (!!en && GENERIC_BRAND_WORDS.has(en));
+}
+
 /** The store's brief of one category → the same shape the pipeline reads (no extra request per page). */
 export function productDataFromBrief(b: BriefItem, link: string, knownBrands: string[]): ProductData {
   const products: CatalogProduct[] = b.products.map(p => ({ name: decodeName(p.name), inStock: !!p.in_stock, categories: [] }));
   const names = products.map(p => p.name);
   const facts = extractFacts(names, knownBrands);
   const brands = new Map<string, number>();
-  for (const x of b.brands ?? []) if (x?.name) brands.set(x.name, Math.max(brands.get(x.name) ?? 0, Number(x.count) || 0));
+  const context = [b.name, ...(b.children ?? []).map(c => c.name)];
+  for (const x of b.brands ?? []) {
+    if (!x?.name || isGenericBrand(x.name, context)) continue;
+    brands.set(x.name, Math.max(brands.get(x.name) ?? 0, Number(x.count) || 0));
+  }
   for (const x of facts.brands) if (![...brands.keys()].some(k => norm(k) === norm(x.brand))) brands.set(x.brand, x.count);
   const specs: Record<string, string[]> = { ...facts.specs };
   for (const [attr, values] of Object.entries(b.attributes ?? {})) if (Array.isArray(values) && values.length) specs[attr] = values.slice(0, 10).map(String);

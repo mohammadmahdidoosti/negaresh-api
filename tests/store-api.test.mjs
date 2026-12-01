@@ -162,3 +162,27 @@ test("twins: plural forms of the twin word are not a pointer to the twin page", 
   const has = "## الف\nبرای انواع دیگر، صفحهٔ «قفل» را ببینید.";
   assert.equal(ensureTwinMention(has, ["قفل"], "قفل صنعتی"), has);
 });
+
+test("generic words in the store's brand field are not brands", async () => {
+  const { isGenericBrand } = await jiti.import("../src/lib/content/site.ts");
+  assert.equal(isGenericBrand("میکسر (Mixer)"), true);
+  assert.equal(isGenericBrand("کلاسیک (CLASSIC)"), true);
+  assert.equal(isGenericBrand("بوش (Bosch)"), false);
+  assert.equal(isGenericBrand("پنتاکس"), false);
+  assert.equal(isGenericBrand("پنتاکس", ["پمپ پنتاکس"]), false);
+  assert.equal(isGenericBrand("میراب", ["شیر صنعتی"]), false);
+});
+
+test("profiles of the new store groups load and are valid", async () => {
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const dir = new URL("../data/profiles/", import.meta.url);
+  const files = readdirSync(dir).filter(f => f.startsWith("P1_w"));
+  assert.equal(files.length, 19);
+  for (const f of files) {
+    const p = JSON.parse(readFileSync(new URL(f, dir), "utf8"));
+    assert.match(p.id, /^w\d+$/);
+    assert.ok(p.name && p.audience_desc && p.tone && p.core_lsi.length >= 5 && p.section_rules.include.length >= 3 && p.cautions.length >= 3);
+    assert.deepEqual(p.brands_in_store, []);
+    assert.ok(["formal", "standard"].includes(p.humanizer.voice));
+  }
+});
