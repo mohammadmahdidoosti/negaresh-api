@@ -791,9 +791,14 @@ export function brandSentences(md: string, brands: string[]): number {
  * guide (the twin's name is linked when publishing). Pure, for tests.
  */
 export function ensureTwinMention(below: string, twins: string[], ownName = ''): string {
+  const full = ` ${norm(below).replace(/[.،,:؛!؟?()«»]/g, ' ').replace(/\s+/g, ' ')} `;
   // «قفل» inside «قفل صنعتی» (the page's own name) is not a mention of the twin page «قفل»
-  const text = ownName ? ` ${norm(below)} `.split(` ${norm(ownName)} `).join(' ') : ` ${norm(below)} `;
-  const missing = twins.filter(t => !text.includes(` ${norm(t)} `));
+  const own = norm(ownName);
+  const missing = twins.filter(t => {
+    const key = norm(t);
+    const text = own && own !== key && own.includes(key) ? full.split(own).join(' ') : full;
+    return !text.includes(` ${key} `);
+  });
   if (!missing.length) return below;
   const sentence = missing.map(t => `اگر دنبال ${t} هستید، صفحهٔ ${t} را هم ببینید.`).join(' ');
   const lines = below.split('\n');
