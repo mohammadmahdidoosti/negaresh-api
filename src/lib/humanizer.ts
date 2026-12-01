@@ -32,9 +32,26 @@ export interface ProviderPrefs {
 }
 export const providerScope = new AsyncLocalStorage<ProviderPrefs>();
 
-export function providerPrefs(): ProviderPrefs {
+/**
+ * Per-model approved providers: LLM_PROVIDER_ROUTES="deepseek/deepseek-v4-flash-0731=relace/fp4|wafer/us; other/model=x|y".
+ * Only that model is routed (cheapest first); every other model keeps OpenRouter's default routing.
+ */
+export function routeFor(model: string, raw = process.env.LLM_PROVIDER_ROUTES ?? ""): string[] | undefined {
+  for (const part of raw.split(";")) {
+    const [m, list] = part.split("=");
+    if (m?.trim() && m.trim() === model.trim()) {
+      const only = (list ?? "").split("|").map(s => s.trim()).filter(Boolean);
+      return only.length ? only : undefined;
+    }
+  }
+  return undefined;
+}
+
+export function providerPrefs(model?: string): ProviderPrefs {
   const scoped = providerScope.getStore();
   if (scoped) return scoped;
+  const routed = model ? routeFor(model) : undefined;
+  if (routed) return { only: routed, sort: "price", allowFallbacks: true };
   const only = (process.env.LLM_PROVIDER_ONLY ?? "").split(",").map(s => s.trim()).filter(Boolean);
   const sort = process.env.LLM_PROVIDER_SORT?.trim();
   return { ...(only.length ? { only } : {}), ...(sort === "price" || sort === "throughput" || sort === "latency" ? { sort } : {}) };
@@ -319,7 +336,7 @@ async function callLlmOnce(
         model, ...sampling, max_tokens: options.maxTokens,
         stream: true, messages,
         ...(openRouter ? {
-          provider: providerField(maxInput, maxOutput),
+          provider: providerField(maxInput, maxOutput, providerPrefs(model)),
         } : {}),
       }),
     });

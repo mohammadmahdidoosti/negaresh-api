@@ -84,3 +84,15 @@ test("provider routing: tested providers only, cheapest first, inside a campaign
   delete process.env.LLM_PROVIDER_ONLY;
   delete process.env.LLM_PROVIDER_SORT;
 });
+
+test("per-model provider routes: only the named model is limited to its approved providers", async () => {
+  const { routeFor, providerPrefs } = await jiti.import("../src/lib/humanizer.ts");
+  const raw = "deepseek/deepseek-v4-flash-0731=relace/fp4|wafer/us; x/y=a";
+  assert.deepEqual(routeFor("deepseek/deepseek-v4-flash-0731", raw), ["relace/fp4", "wafer/us"]);
+  assert.deepEqual(routeFor("x/y", raw), ["a"]);
+  assert.equal(routeFor("openai/gpt-5.6-luna", raw), undefined);
+  process.env.LLM_PROVIDER_ROUTES = raw;
+  assert.deepEqual(providerPrefs("deepseek/deepseek-v4-flash-0731"), { only: ["relace/fp4", "wafer/us"], sort: "price", allowFallbacks: true });
+  assert.deepEqual(providerPrefs("google/gemini-3.8-flash"), {});
+  delete process.env.LLM_PROVIDER_ROUTES;
+});
