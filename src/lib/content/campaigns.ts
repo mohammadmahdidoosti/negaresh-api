@@ -25,7 +25,8 @@ import { providerScope } from '@/lib/humanizer';
 import { PROMPT_VERSION } from './prompts';
 import { publishCategory } from './publish';
 import { getResult, kv, listResults } from './store';
-import { findCategory, searchCategories } from './taxonomy';
+import { findCategory, searchCategories, wpTermIdOf } from './taxonomy';
+import { hintBriefs, storeApiConfigured } from './storeApi';
 import type { QualityLevel } from '@/lib/types';
 
 export type CampaignStatus = 'running' | 'paused' | 'done' | 'canceled';
@@ -389,6 +390,11 @@ async function tick(): Promise<void> {
       const r = await client();
       const categoryId = await r.lPop(K.queue(c.id));
       if (!categoryId) continue;
+      // the next categories ride along in brief requests (5 per request) instead of one request each
+      if (storeApiConfigured()) {
+        const next = await r.lRange(K.queue(c.id), 0, 9).catch(() => [] as string[]);
+        hintBriefs(next.map(id => wpTermIdOf(id) ?? 0).reverse());
+      }
       await r.hSet(K.inflight(c.id), categoryId, JSON.stringify({ instance: INSTANCE, at: Date.now() }));
       worker.mine.add(`${c.id}|${categoryId}`);
       worker.active += 1;

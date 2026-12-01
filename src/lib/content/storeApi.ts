@@ -127,3 +127,73 @@ export async function categoryBriefs(ids: number[], signal?: AbortSignal): Promi
   }
   return out;
 }
+
+/* ---------- briefs shared across jobs: a short cache plus hints of the categories coming next ----------
+ * One brief request takes up to BRIEF_BATCH ids. A campaign hints the ids it will take next, so each request also
+ * carries upcoming categories and most categories need no request of their own (the store allows 60 a minute). */
+const BRIEF_TTL_MS = 15 * 60_000;
+const briefCache = new Map<number, { at: number; value: BriefItem | null }>();
+const briefInflight = new Map<number, Promise<BriefItem | null>>();
+const hinted: number[] = [];
+
+/** Ids a campaign will need soon (newest hints first); used to fill each brief request up to BRIEF_BATCH ids. */
+export function hintBriefs(ids: number[]): void {
+  for (const id of ids) {
+    if (!Number.isInteger(id) || id <= 0 || hinted.includes(id)) continue;
+    hinted.unshift(id);
+  }
+  hinted.length = Math.min(hinted.length, 50);
+}
+
+const fresh = (id: number) => {
+  const hit = briefCache.get(id);
+  return hit && Date.now() - hit.at < BRIEF_TTL_MS ? hit : undefined;
+};
+
+/** Briefs of these ids: from the cache, from a request already on its way, or in one request with hinted ids. */
+export async function briefsOf(ids: number[], signal?: AbortSignal): Promise<Map<number, BriefItem>> {
+  const want = [...new Set(ids.filter(n => Number.isInteger(n) && n > 0))];
+  const missing = want.filter(id => !fresh(id) && !briefInflight.has(id));
+  for (let i = 0; i < missing.length; i += BRIEF_BATCH) {
+    const chunk = missing.slice(i, i + BRIEF_BATCH);
+    // fill the request with categories a campaign will take next
+    for (let k = 0; k < hinted.length && chunk.length < BRIEF_BATCH; k++) {
+      const id = hinted[k];
+      if (!chunk.includes(id) && !fresh(id) && !briefInflight.has(id)) chunk.push(id);
+    }
+    for (const id of chunk) {
+      const at = hinted.indexOf(id);
+      if (at >= 0) hinted.splice(at, 1);
+    }
+    const request = categoryBriefs(chunk, signal);
+    for (const id of chunk) {
+      const one = request.then(m => m.get(id) ?? null);
+      one.catch(() => undefined);
+      briefInflight.set(id, one);
+    }
+    void request
+      .then(m => {
+        for (const id of chunk) briefCache.set(id, { at: Date.now(), value: m.get(id) ?? null });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        for (const id of chunk) briefInflight.delete(id);
+      });
+  }
+  const out = new Map<number, BriefItem>();
+  for (const id of want) {
+    const value = fresh(id)?.value ?? (await (briefInflight.get(id) ?? Promise.resolve(null)));
+    if (value) out.set(id, value);
+  }
+  if (briefCache.size > 2000) {
+    for (const [id, v] of briefCache) if (Date.now() - v.at > BRIEF_TTL_MS) briefCache.delete(id);
+  }
+  return out;
+}
+
+/** For tests. */
+export function resetBriefCacheForTests(): void {
+  briefCache.clear();
+  briefInflight.clear();
+  hinted.length = 0;
+}

@@ -5,7 +5,7 @@
  * Nothing is ever written to the site from here.
  */
 import { buildCatalog, decodeName, type Catalog, type CatalogProduct } from './catalog';
-import { categoryBriefs, storeApiConfigured, type BriefItem } from './storeApi';
+import { briefsOf, storeApiConfigured, type BriefItem } from './storeApi';
 import { kv } from './store';
 import { categoryBySlug, norm, wpTermIdOf } from './taxonomy';
 
@@ -235,7 +235,7 @@ export async function fetchProductData(slug: string, knownBrands: string[], sign
   const wpId = cat ? wpTermIdOf(cat.id) : undefined;
   if (storeApiConfigured() && wpId) {
     try {
-      const brief = (await categoryBriefs([wpId], signal)).get(wpId);
+      const brief = (await briefsOf([wpId], signal)).get(wpId);
       if (brief) {
         value = productDataFromBrief(brief, await linkOf(wpId, slug), knownBrands);
         cache.set(key, { at: Date.now(), value });
@@ -306,7 +306,7 @@ export async function twinsOf(wpId: number | undefined, signal?: AbortSignal): P
   const raw = client ? await client.hGet('store:twins', String(wpId)).catch(() => null) : null;
   const others = raw ? (JSON.parse(raw) as number[]).slice(0, 4) : [];
   if (!others.length) return [];
-  const briefs = await categoryBriefs([wpId, ...others], signal);
+  const briefs = await briefsOf([wpId, ...others], signal);
   const own = briefs.get(wpId);
   if (!own) return [];
   return others

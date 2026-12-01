@@ -208,3 +208,36 @@ test("usage ledger: one shared connection, per-run summary, budget limit still e
   delete process.env.LLM_BUDGET_USD;
   if (before === undefined) delete process.env.LLM_USAGE_DB; else process.env.LLM_USAGE_DB = before;
 });
+
+test("brief requests carry the hinted next categories (5 per request) and are shared through a short cache", async () => {
+  const S = await jiti.import("../src/lib/content/storeApi.ts");
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  process.env.STORE_CONTENT_API_KEY = "test-key";
+  globalThis.fetch = async url => {
+    const ids = new URL(String(url)).searchParams.get("ids").split(",").map(Number);
+    calls.push(ids);
+    await new Promise(r => setTimeout(r, 20));
+    return new Response(JSON.stringify({ items: ids.map(id => ({ id, name: `c${id}`, count: 3, in_stock: 3, price_min: null, price_max: null, brands: [], attributes: {}, children: [], products: [] })) }), { status: 200 });
+  };
+  try {
+    S.resetBriefCacheForTests();
+    S.hintBriefs([12, 13, 14, 15, 16, 17].reverse());
+    // two jobs at once: one request for 11 plus four hinted ids; 12 rides along, no request of its own
+    const [a, b] = await Promise.all([S.briefsOf([11]), S.briefsOf([12])]);
+    assert.equal(a.get(11).name, "c11");
+    assert.equal(b.get(12).name, "c12");
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0], [11, 12, 13, 14, 15]);
+    // later jobs for 13..15 come from the cache; 16 needs a request (which takes 17 along)
+    await S.briefsOf([13, 14, 15]);
+    assert.equal(calls.length, 1);
+    await S.briefsOf([16]);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1], [16, 17]);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.STORE_CONTENT_API_KEY;
+    S.resetBriefCacheForTests();
+  }
+});
