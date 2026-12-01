@@ -137,3 +137,13 @@ test("twin categories: the draft and meta prompts give this page its own angle a
   const plain = metaMessages({ name: "قفل", path: "x", above: "y", brands: [], facts: [], families: [] });
   assert.ok(!JSON.stringify(plain).includes("همین کالاها را دارد"));
 });
+
+test("twins: a missing mention of the twin page is added after the first paragraph; brand sentences are counted", async () => {
+  const { ensureTwinMention, brandSentences } = await jiti.import("../src/lib/content/pipeline.ts");
+  const md = "## انتخاب قفل\nقفل امنیت درب را تأمین می‌کند. برند بنز رایج است.\n\n## نصب\nمتن.";
+  const out = ensureTwinMention(md, ["قفل صنعتی"]);
+  assert.ok(out.includes("برند بنز رایج است. اگر دنبال قفل صنعتی هستید، صفحهٔ قفل صنعتی را هم ببینید."));
+  assert.equal(ensureTwinMention(out, ["قفل صنعتی"]), out);
+  assert.equal(ensureTwinMention("بدون تیتر قفل صنعتی را ببینید.", ["قفل صنعتی"]), "بدون تیتر قفل صنعتی را ببینید.");
+  assert.equal(brandSentences("قفل بنز خوب است. کلون هم هست. این جمله برند ندارد.\n## بنز\n- کلون، نینو", ["بنز (BENZ)", "کلون", "نینو"]), 3);
+});

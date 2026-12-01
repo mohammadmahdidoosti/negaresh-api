@@ -559,6 +559,12 @@ async function runCategoryContentInner(
     lintHitsBefore = hits.length;
     if (hits.length >= 2) problems.push(`این عبارت‌های کلیشه‌ای/اداری را با بیان ساده و مستقیم عوض کن: ${hits.slice(0, 12).join('، ')}`);
   }
+  // twins: the brands and prices of the shared products belong in one short sentence, not in many
+  if (twins.length && process.env.CONTENT_REPAIR !== 'off') {
+    const brandNames = [...new Set([...brands.map(b => b.name), ...products.brands.slice(0, 8).map(b => b.brand)])];
+    const many = brandSentences(draft!.below, brandNames);
+    if (many > 2) problems.push(`دستهٔ ${twins.map(t => `«${t}»`).join('، ')} همین کالاها را دارد؛ برندها در ${many} جمله آمده‌اند. نام برندها را فقط در یک یا دو جملهٔ کوتاه نگه دار و از بقیهٔ جمله‌ها بردار، بی‌آنکه جملهٔ دیگری حذف شود.`);
+  }
   if (factCheck?.findings.length && process.env.CONTENT_REPAIR !== 'off') {
     problems.push(`این جمله‌ها با برگهٔ کاتالوگ یا اصطلاحات تأییدشده نمی‌خوانند؛ هر کدام را مطابق دادهٔ کاتالوگ درست کن یا اگر داده‌ای برایش نیست حذفش کن:\n${factCheck.findings.map(f => `   - «${f.quote}»: ${f.problem}`).join('\n')}`);
   }
@@ -719,6 +725,8 @@ async function runCategoryContentInner(
   }
   // the exact category name must stand in the text above the list; when the model still paraphrased it, add one plain sentence
   content.above = ensureNameAbove(content.above, cat.name);
+  // twins: one plain sentence that sends the reader to the other page (linked at publishing), when the text has none
+  if (twins.length) content.below = ensureTwinMention(content.below, twins);
   const qa = runQa({ ...qaBase, above: content.above, below: content.below, metaTitle: content.metaTitle, metaDescription: content.metaDescription });
   if (factCheck?.ran) {
     const left = factCheck.remaining;
@@ -763,4 +771,34 @@ async function runCategoryContentInner(
   await saveResult(result);
   step('done', `پایان؛ کنترل کیفیت: ${qa.level}`);
   return result;
+}
+
+/** Sentences (or table rows / list items) that name at least one of the brands. */
+export function brandSentences(md: string, brands: string[]): number {
+  const keys = brands.map(b => norm(b.replace(/\(.*?\)/g, ''))).filter(k => k.length >= 2);
+  if (!keys.length) return 0;
+  return md
+    .split(/\n|(?<=[.!؟?])\s+/)
+    .filter(s => !/^\s*#/.test(s))
+    .filter(s => {
+      const n = ` ${norm(s)} `;
+      return keys.some(k => n.includes(` ${k} `) || n.includes(` ${k}،`) || n.includes(` ${k}.`));
+    }).length;
+}
+
+/**
+ * Twin categories: a sentence that points to each twin the text does not name yet, after the first paragraph of the
+ * guide (the twin's name is linked when publishing). Pure, for tests.
+ */
+export function ensureTwinMention(below: string, twins: string[]): string {
+  const missing = twins.filter(t => !` ${norm(below)} `.includes(` ${norm(t)} `));
+  if (!missing.length) return below;
+  const sentence = missing.map(t => `اگر دنبال ${t} هستید، صفحهٔ ${t} را هم ببینید.`).join(' ');
+  const lines = below.split('\n');
+  // first non-empty paragraph line after the first heading (or the first paragraph when there is no heading)
+  let i = lines.findIndex(l => /^\s*#/.test(l));
+  i = lines.findIndex((l, k) => k > i && l.trim() && !/^\s*(#|\||[-*]\s|\d+[.)]\s)/.test(l));
+  if (i < 0) return `${below.trim()}\n\n${sentence}\n`;
+  lines[i] = `${lines[i].trimEnd()} ${sentence}`;
+  return lines.join('\n');
 }
