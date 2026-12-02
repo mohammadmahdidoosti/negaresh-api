@@ -101,7 +101,8 @@ export function runQa(q: QaInput): { level: QaLevel; checks: QaCheck[]; words: n
   const h2 = (q.below.match(/^##\s/gm) ?? []).length;
   const minH2 = q.tier === 'hub' ? 7 : q.tier === 'standard' ? 5 : 3;
   add('h2-count', h2 >= minH2 ? 'pass' : 'warn', `حداقل ${minH2} تیتر H2`, `${h2} تیتر`);
-  add('no-conclusion', /^##.*(نتیجه[‌ ]?گیری|جمع[‌ ]?بندی)/m.test(q.below) ? 'fail' : 'pass', 'تیتر «نتیجه‌گیری/جمع‌بندی» ندارد');
+  // a heading that opens with «نتیجه‌گیری/جمع‌بندی»; «کتاب‌های جمع‌بندی کنکور» names a product, not a conclusion
+  add('no-conclusion', /^##\s*(نتیجه[‌ ]?گیری|جمع[‌ ]?بندی)(?![\p{L}‌])(?!\s+(کنکور|کتاب|دروس|درس|پایه|دوازدهم|یازدهم|دهم))/mu.test(q.below) ? 'fail' : 'pass', 'تیتر «نتیجه‌گیری/جمع‌بندی» ندارد');
   add('faq', /^##.*(سوال|سؤال|پرسش)/m.test(q.below) ? 'pass' : 'warn', 'بخش سؤالات متداول');
 
   // 3. length
@@ -116,7 +117,10 @@ export function runQa(q: QaInput): { level: QaLevel; checks: QaCheck[]; words: n
   // whole words only: «ریال» must not match inside «متریال»
   // a price is an amount of money («قیمت ۲٬۵۰۰٬۰۰۰», «۲ میلیون تومان»), not «لیست قیمت 24 ولت» or «قیمت 32 آمپر»
   const price = all.match(/(?<![\p{L}])(تومان|ریال|قیمت\s*:?\s*[0-9۰-۹]{1,3}([,٬،.][0-9۰-۹]{3})+|قیمت\s*:?\s*[0-9۰-۹]+\s*(هزار|میلیون)|تخفیف\s*[0-9۰-۹]+\s*(٪|%|درصد)|ارسال رایگان)(?![\p{L}])/u);
-  add('no-price', price ? 'fail' : 'pass', 'بدون قیمت، تخفیف یا وعدهٔ ارسال', price?.[0]);
+  // cheques, cheque printers and money counters talk about «ریال/تومان» as what the product handles, not as a price
+  const moneyProduct = /(^|\s)(چک|اسکناس|پول|سکه)(\s|$)/.test(` ${q.name} `);
+  const priceHit = price && !(moneyProduct && /^(تومان|ریال)$/.test(price[0])) ? price : null;
+  add('no-price', priceHit ? 'fail' : 'pass', 'بدون قیمت، تخفیف یا وعدهٔ ارسال', priceHit?.[0]);
   // well-known standard values (mains voltage, frequency, common DC voltages) need no product evidence
   const STANDARD = new Set(['12', '24', '48', '50', '60', '110', '220', '230', '380', '400']);
   const evidenceNums = new Set([...specNumbers(q.evidence), ...STANDARD]);
@@ -131,7 +135,7 @@ export function runQa(q: QaInput): { level: QaLevel; checks: QaCheck[]; words: n
   const allowed = q.allowedBrands.map(norm);
   const text = ` ${norm(all).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
   // Brand names that are also everyday Persian words cannot be checked by word matching.
-  const COMMON = new Set(['هدف', 'راحت', 'اتصال', 'پارس', 'رعد', 'صبا', 'توسن', 'وال', 'ایران', 'برکت', 'نوین', 'پیشرو']);
+  const COMMON = new Set(['هدف', 'راحت', 'اتصال', 'پارس', 'رعد', 'صبا', 'توسن', 'وال', 'ایران', 'برکت', 'نوین', 'پیشرو', 'نگین']);
   const foreign = q.knownBrands.filter(b => {
     if (COMMON.has(norm(b))) return false;
     const nb = norm(b).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

@@ -164,3 +164,19 @@ test("the exact category name is added above the list only when missing", async 
   assert.equal(ensureNameAbove("انواع تصفیه آب، منبع و مخزن را ببینید.", "تصفیه آب، منبع و مخزن"), "انواع تصفیه آب، منبع و مخزن را ببینید.");
   assert.match(ensureNameAbove("اتصالات مدار هیدرولیک برای خطوط فشار.", "اتصالات هیدرولیک"), /محصولات دستهٔ اتصالات هیدرولیک را می‌بینید\.$/);
 });
+
+test("QA: «کتاب‌های جمع‌بندی» is a product heading, «نگین» is a word, «ریال» is fine on cheque products", () => {
+  const lvl = (r, id) => r.checks.find(c => c.id === id).level;
+  const books = runQa({ ...base, name: "کتاب کنکور انسانی", above: `کتاب کنکور انسانی ${words(70)}`, below: `## کتاب‌های جمع‌بندی کنکور انسانی؛ مرور سریع\n## منبعی برای جمع‌بندی\n## سوالات متداول\n${words(300)}` });
+  assert.equal(lvl(books, "no-conclusion"), "pass");
+  const conclusion = runQa({ ...base, above: `کنتاکتور ${words(70)}`, below: `## الف\n## جمع‌بندی\n## سوالات متداول\n${words(300)}` });
+  assert.equal(lvl(conclusion, "no-conclusion"), "fail");
+  const conclusion2 = runQa({ ...base, above: `کنتاکتور ${words(70)}`, below: `## الف\n## نتیجه‌گیری: کدام را بخریم؟\n## سوالات متداول\n${words(300)}` });
+  assert.equal(lvl(conclusion2, "no-conclusion"), "fail");
+  const gem = runQa({ ...base, knownBrands: ["نگین"], above: `کنتاکتور ${words(70)}`, below: `## الف\nدکمه با نگین براق.\n## سوالات متداول\n${words(300)}` });
+  assert.equal(lvl(gem, "brands"), "pass");
+  const cheque = runQa({ ...base, name: "دستگاه چک پرینتر", above: `دستگاه چک پرینتر ${words(70)}`, below: `## الف\nمبلغ را به ریال و حروف چاپ می‌کند.\n## سوالات متداول\n${words(300)}` });
+  assert.equal(lvl(cheque, "no-price"), "pass");
+  const other = runQa({ ...base, above: `کنتاکتور ${words(70)}`, below: `## الف\nفقط ۲۰۰ هزار ریال.\n## سوالات متداول\n${words(300)}` });
+  assert.equal(lvl(other, "no-price"), "fail");
+});
