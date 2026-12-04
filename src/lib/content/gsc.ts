@@ -149,3 +149,43 @@ export async function pageQueries(pageUrl: string, days = 90): Promise<{ rows: G
   if (client) await client.set(key, JSON.stringify(out), { EX: 86400 }).catch(() => undefined);
   return out;
 }
+
+
+/** A Search Console searchAnalytics query, read-only (for audits). Dates default to the last 28 days with data. */
+export async function searchAnalytics(q: {
+  startDate?: string;
+  endDate?: string;
+  dimensions?: Array<'query' | 'page' | 'date' | 'device' | 'country' | 'searchAppearance'>;
+  filters?: Array<{ dimension: string; operator: string; expression: string }>;
+  rowLimit?: number;
+  startRow?: number;
+  type?: 'web' | 'image' | 'discover' | 'news';
+}) {
+  const end = q.endDate ?? day(new Date(Date.now() - 3 * 86400_000));
+  const start = q.startDate ?? day(new Date(Date.parse(end) - 27 * 86400_000));
+  const data = await api<{ rows?: Array<{ keys?: string[]; clicks: number; impressions: number; ctr: number; position: number }> }>(
+    `/sites/${encodeURIComponent(gscSite())}/searchAnalytics/query`,
+    {
+      startDate: start,
+      endDate: end,
+      dimensions: q.dimensions ?? [],
+      ...(q.filters?.length ? { dimensionFilterGroups: [{ filters: q.filters }] } : {}),
+      rowLimit: Math.min(25000, Math.max(1, q.rowLimit ?? 1000)),
+      startRow: q.startRow ?? 0,
+      ...(q.type ? { type: q.type } : {}),
+    },
+  );
+  const decode = (k: string) => {
+    try {
+      return decodeURI(k);
+    } catch {
+      return k;
+    }
+  };
+  return { from: start, to: end, rows: (data.rows ?? []).map(r => ({ keys: (r.keys ?? []).map(decode), clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position })) };
+}
+
+/** Sitemaps Search Console knows, with submitted/indexed counts. */
+export async function sitemaps() {
+  return api<{ sitemap?: unknown[] }>(`/sites/${encodeURIComponent(gscSite())}/sitemaps`);
+}
