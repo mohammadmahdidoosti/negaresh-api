@@ -241,3 +241,14 @@ test("brief requests carry the hinted next categories (5 per request) and are sh
     S.resetBriefCacheForTests();
   }
 });
+
+test("a stalled model stream fails with a retryable timeout instead of hanging", async () => {
+  const { readSseStream } = await jiti.import("../src/lib/humanizer.ts");
+  const enc = new TextEncoder();
+  const body = new ReadableStream({ start(c) { c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"سلام"}}]}\n')); /* then silence */ } });
+  const t0 = Date.now();
+  await assert.rejects(readSseStream(body, () => {}, undefined, 150), err => err.status === 504 && /stalled/.test(err.message));
+  assert.ok(Date.now() - t0 < 2000);
+  const ok = new ReadableStream({ start(c) { c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\ndata: [DONE]\n')); c.close(); } });
+  assert.equal((await readSseStream(ok, () => {}, undefined, 150)).content, "hi");
+});

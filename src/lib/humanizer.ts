@@ -251,7 +251,12 @@ interface StreamResult {
 }
 
 /** Accumulate streamed content, including a final SSE line without a newline. */
-export async function readSseStream(body: ReadableStream<Uint8Array>, onMetadata: (value: UsageMetadata) => void = () => {}, signal?: AbortSignal): Promise<StreamResult> {
+/** A stream that sends nothing for this long is treated as stalled (the provider keeps the connection open). */
+const STREAM_IDLE_MS = Number(process.env.LLM_STREAM_IDLE_MS) || 60_000;
+/** One attempt (headers + whole stream) may take at most this long. */
+const ATTEMPT_TIMEOUT_MS = Number(process.env.LLM_ATTEMPT_TIMEOUT_MS) || 300_000;
+
+export async function readSseStream(body: ReadableStream<Uint8Array>, onMetadata: (value: UsageMetadata) => void = () => {}, signal?: AbortSignal, idleMs = STREAM_IDLE_MS): Promise<StreamResult> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const abort = () => { void reader.cancel(signal?.reason).catch(() => {}); };
@@ -285,7 +290,13 @@ export async function readSseStream(body: ReadableStream<Uint8Array>, onMetadata
   try {
     while (!completed) {
       signal?.throwIfAborted();
-      const { done, value } = await reader.read();
+      let idle: ReturnType<typeof setTimeout> | undefined;
+      const { done, value } = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          idle = setTimeout(() => reject(new ProviderHttpError(504, `LLM stream stalled: no data for ${Math.round(idleMs / 1000)} s`)), idleMs);
+        }),
+      ]).finally(() => clearTimeout(idle));
       if (done) {
         consume(buffer + decoder.decode());
         break;
@@ -326,10 +337,17 @@ async function callLlmOnce(
   if (capabilities) validateModelCapacity(capabilities, inputBytes, options.maxTokens);
   const reservation = (inputBytes * maxInput + options.maxTokens * maxOutput) / 1_000_000;
   const ledgerId = reserveAttempt(context.runId, options.stage ?? 'writing', attempt, model, reservation);
+  // a deadline of its own, so a provider that accepts the request and then goes silent cannot hold a job forever
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(new ProviderHttpError(504, `LLM attempt timed out after ${Math.round(ATTEMPT_TIMEOUT_MS / 1000)} s`)), ATTEMPT_TIMEOUT_MS);
+  const signal = context.signal ? AbortSignal.any([context.signal, deadline.signal]) : deadline.signal;
+  // a retry starts at the next listed provider, in case the first one is the one that stalled
+  const prefs = providerPrefs(model);
+  const routed = prefs.order?.length && attempt > 1 ? { ...prefs, order: [...prefs.order.slice(1), prefs.order[0]] } : prefs;
   try {
     const response = await fetch(url, {
       method: "POST",
-      signal: context.signal,
+      signal,
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${config.apiKey}`,
@@ -339,7 +357,7 @@ async function callLlmOnce(
         model, ...sampling, max_tokens: options.maxTokens,
         stream: true, messages,
         ...(openRouter ? {
-          provider: providerField(maxInput, maxOutput, providerPrefs(model)),
+          provider: providerField(maxInput, maxOutput, routed),
         } : {}),
       }),
     });
@@ -357,17 +375,21 @@ async function callLlmOnce(
         /temporarily rate-limited upstream/i.test(diagnostic.upstream ?? ""),
       );
     }
-    const { content, finishReason } = await readSseStream(response.body, metadata => recordMetadata(ledgerId, metadata), context.signal);
+    const { content, finishReason } = await readSseStream(response.body, metadata => recordMetadata(ledgerId, metadata), signal);
     if (finishReason === "length") throw new HumanizerError("پاسخ مدل به سقف طول رسید و کامل نشد. لطفاً متن را کوتاه تر کنید.");
     if (!content.trim() && !options.allowEmpty) throw new Error("LLM API returned an empty response");
     // Do not normalize JSON or strip quotes in the transport layer.
     finishAttempt(ledgerId, "completed", Date.now() - startedAt);
     return content.trim();
-  } catch (error) {
+  } catch (caught) {
+    // our own deadline surfaces as an abort: report it as a retryable 504, not as a cancellation
+    const error = deadline.signal.aborted && !context.signal?.aborted ? deadline.signal.reason : caught;
     finishAttempt(ledgerId, context.signal?.aborted ? "canceled" : "failed", Date.now() - startedAt, error instanceof ProviderHttpError ? error.status : undefined);
     context.signal?.throwIfAborted();
     logLlmFailure("fetch failure", { model, durationMs: Date.now() - startedAt, error: describeError(error) });
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

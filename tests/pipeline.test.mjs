@@ -625,14 +625,14 @@ test("configured fallback model is used only for the one transient retry", async
   assert.equal(calls.length, 2);
 });
 
-test("provider may delay headers and stream chunks without an application timeout", async (t) => {
+test("provider may delay headers and stream chunks (the attempt deadline is minutes, not milliseconds)", async (t) => {
   process.env.API_KEY = "test-key";
   process.env.LLM_BASE_URL = "https://provider.invalid/v1";
   process.env.LLM_MODEL = "test-model";
   let calls = 0;
   t.mock.method(globalThis, "fetch", async (_url, options) => {
     calls++;
-    assert.equal(options.signal, undefined);
+    assert.ok(options.signal instanceof AbortSignal && !options.signal.aborted);
     await new Promise((resolve) => setTimeout(resolve, 10));
     const encoder = new TextEncoder();
     return new Response(new ReadableStream({
