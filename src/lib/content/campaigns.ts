@@ -105,7 +105,7 @@ const envConcurrency = () => {
 };
 /** A runtime setting (Redis) overrides the env value without a redeploy; it always leaves 2 slots for the panel. */
 const CONCURRENCY_KEY = 'content:campaign:concurrency';
-export const concurrencyCeiling = () => Math.max(1, Math.min(40, maxConcurrency() - 2));
+export const concurrencyCeiling = () => Math.max(1, Math.min(80, maxConcurrency() - 2));
 const concurrencyCache = { value: null as number | null, at: 0 };
 async function concurrency(): Promise<number> {
   if (Date.now() - concurrencyCache.at > 10_000) {
