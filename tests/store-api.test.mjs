@@ -252,3 +252,16 @@ test("a stalled model stream fails with a retryable timeout instead of hanging",
   const ok = new ReadableStream({ start(c) { c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\ndata: [DONE]\n')); c.close(); } });
   assert.equal((await readSseStream(ok, () => {}, undefined, 150)).content, "hi");
 });
+
+test("WordPress writes go at most WP_WRITE_CONCURRENCY at a time", async () => {
+  const W = await jiti.import("../src/lib/content/wp.ts");
+  const realFetch = globalThis.fetch;
+  let active = 0, peak = 0;
+  globalThis.fetch = async () => { active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 20)); active--; return new Response("{}", { status: 200 }); };
+  try {
+    await Promise.all(Array.from({ length: 12 }, (_, i) => W.wpSend(`/wp-json/wp/v2/product_cat/${i}`, {})));
+    assert.ok(peak <= 4 && peak >= 2, `peak ${peak}`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

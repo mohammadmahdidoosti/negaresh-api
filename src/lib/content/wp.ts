@@ -53,7 +53,35 @@ export async function wpSend<T>(path: string, body: unknown, signal?: AbortSigna
   return last;
 }
 
+/**
+ * At most this many writes to WordPress at once. Category updates lock shared term tables in the store; when many
+ * campaign jobs finish together (after a restart) their writes queued behind each other until they timed out.
+ */
+const WRITE_SLOTS = Math.max(1, Number(process.env.WP_WRITE_CONCURRENCY) || 4);
+let writing = 0;
+const writeWaiters: Array<() => void> = [];
+async function writeSlot(): Promise<() => void> {
+  if (writing >= WRITE_SLOTS) await new Promise<void>(resolve => writeWaiters.push(resolve));
+  writing++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    writing--;
+    writeWaiters.shift()?.();
+  };
+}
+
 async function wpSendOnce<T>(path: string, body: unknown, signal?: AbortSignal): Promise<{ status: number; data: T | null; error?: string }> {
+  const release = await writeSlot();
+  try {
+    return await wpSendUngated<T>(path, body, signal);
+  } finally {
+    release();
+  }
+}
+
+async function wpSendUngated<T>(path: string, body: unknown, signal?: AbortSignal): Promise<{ status: number; data: T | null; error?: string }> {
   const timeout = AbortSignal.timeout(60_000);
   try {
     const res = await fetch(`${storeBaseUrl()}${path}`, {
