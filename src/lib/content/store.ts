@@ -15,6 +15,7 @@ const g = globalThis as typeof globalThis & {
   __negareshContent?: Map<string, ContentResult[]>;
   __negareshKv?: Promise<Client | null>;
   __negareshKvLoaded?: boolean;
+  __negareshKvLoading?: Promise<void>;
 };
 const results: Map<string, ContentResult[]> = (g.__negareshContent ??= new Map());
 
@@ -44,35 +45,46 @@ function remember(result: ContentResult) {
   results.set(result.category.id, list.slice(0, KEEP_PER_CATEGORY));
 }
 
-/** Load everything from KV into memory once per process. */
+/**
+ * Load everything from KV into memory once per process, for the listings that need all results. One load is shared
+ * by every caller (each campaign job used to start its own full load after a restart), and the per-category index is
+ * backfilled one batch per round trip.
+ */
 async function ensureLoaded(): Promise<void> {
   if (g.__negareshKvLoaded) return;
-  const client = await kv();
-  if (!client) return;
-  try {
-    const ids = await client.zRange('content:results', 0, -1);
-    for (let i = 0; i < ids.length; i += 100) {
-      const batch = ids.slice(i, i + 100).map(id => `content:result:${id}`);
-      const values = batch.length ? await client.mGet(batch) : [];
-      for (const v of values) {
-        if (!v) continue;
-        const r = JSON.parse(v) as ContentResult;
-        remember(r);
-        await client.zAdd(catKey(r.category.id), { score: Date.parse(r.createdAt), value: r.resultId });
+  g.__negareshKvLoading ??= (async () => {
+    const client = await kv();
+    if (!client) return;
+    try {
+      const ids = await client.zRange('content:results', 0, -1);
+      for (let i = 0; i < ids.length; i += 200) {
+        const batch = ids.slice(i, i + 200).map(id => `content:result:${id}`);
+        const values = batch.length ? await client.mGet(batch) : [];
+        const index = client.multi();
+        for (const v of values) {
+          if (!v) continue;
+          const r = JSON.parse(v) as ContentResult;
+          remember(r);
+          index.zAdd(catKey(r.category.id), { score: Date.parse(r.createdAt), value: r.resultId });
+        }
+        await index.exec();
       }
+      g.__negareshKvLoaded = true;
+    } catch (error) {
+      console.error('[content-store] load failed:', error);
+    } finally {
+      g.__negareshKvLoading = undefined;
     }
-    g.__negareshKvLoaded = true;
-  } catch (error) {
-    console.error('[content-store] load failed:', error);
-  }
+  })();
+  await g.__negareshKvLoading;
 }
 
 export async function saveResult(result: ContentResult): Promise<void> {
-  // Load first: trimming must see the results already stored, not just this process's memory
-  // (a fresh process after a deploy would otherwise delete every older result of the category).
-  await ensureLoaded();
-  remember(result);
+  // No full load here: trimming uses the per-category index in KV, which already holds the older results.
+  // (Waiting for the full load made every job after a restart wait minutes before it could publish.)
   const client = await kv();
+  // without KV the memory is the store; with KV it mirrors it once loaded
+  if (!client || g.__negareshKvLoaded) remember(result);
   if (!client) return;
   try {
     const score = Date.parse(result.createdAt);
@@ -103,8 +115,9 @@ export async function listResults(): Promise<ContentResult[]> {
 }
 
 export async function getResult(resultId: string): Promise<ContentResult | undefined> {
-  await ensureLoaded();
-  for (const list of results.values()) {
+  // one key read; the in-memory copy is used when it is loaded (or when there is no KV at all)
+  const client0 = await kv();
+  for (const list of g.__negareshKvLoaded || !client0 ? results.values() : []) {
     const hit = list.find(r => r.resultId === resultId);
     if (hit) return hit;
   }

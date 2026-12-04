@@ -123,3 +123,20 @@ test("concurrency can be raised at runtime (no redeploy), within the slot ceilin
   assert.deepEqual(back, { value: 2, source: "env", ceiling: 10 });
   delete process.env.API_MAX_CONCURRENT;
 });
+
+test("after a restart a job saves and reads its result without loading every stored result first", { skip: !redis }, async () => {
+  const S = await jiti.import("../src/lib/content/store.ts");
+  const mk = (id, cat, at) => ({ resultId: id, createdAt: at, category: { id: cat, name: cat }, promptVersion: "x", content: { above: "", below: "" }, qa: { level: "pass", checks: [] } });
+  await S.saveResult(mk("r-old", "c1", "2026-01-01T00:00:00Z"));
+  // simulate a fresh process: memory empty and not loaded
+  globalThis.__negareshKvLoaded = undefined;
+  globalThis.__negareshContent?.clear();
+  await S.saveResult(mk("r-new", "c1", "2026-02-01T00:00:00Z"));
+  assert.equal(globalThis.__negareshKvLoaded, undefined, "saving must not trigger the full load");
+  assert.equal((await S.getResult("r-new")).resultId, "r-new");
+  assert.equal((await S.getResult("r-old")).resultId, "r-old");
+  // the full load is shared by concurrent callers and sees both
+  const [a, b] = await Promise.all([S.listResults(), S.listResults()]);
+  assert.ok(a.some(r => r.resultId === "r-new") && a.some(r => r.resultId === "r-old"));
+  assert.equal(a.length, b.length);
+});
