@@ -1,9 +1,11 @@
 /**
  * GET /api/v1/content/stats — the category tree in numbers (read-only): how many categories by product count,
  * by level, and per top-level group; the smallest/largest groups; categories sharing a name.
+ * GET /api/v1/content/stats?list=1 — every category as rows [id, wpTermId, name, slug, products, parent, level]
+ * (for building noindex / merge lists for the store's bulk tool).
  */
 import { requireApiKey } from '@/lib/api/auth';
-import { ancestors, norm, searchCategories } from '@/lib/content/taxonomy';
+import { ancestors, norm, searchCategories, wpTermIdOf } from '@/lib/content/taxonomy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,6 +14,16 @@ export async function GET(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
   const all = searchCategories('', { limit: 1_000_000 });
+  if (new URL(request.url).searchParams.get('list') === '1') {
+    return Response.json(
+      {
+        ok: true,
+        columns: ['id', 'wpTermId', 'name', 'slug', 'products', 'parent', 'level'],
+        rows: all.map(c => [c.id, wpTermIdOf(c.id) ?? null, c.name, c.slug, c.products, c.parent, c.level]),
+      },
+      { headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
   const buckets = [0, 1, 2, 5, 10, 20, 50, 100, 500, Infinity];
   const byCount = buckets.slice(0, -1).map((lo, i) => ({ from: lo, to: buckets[i + 1] === Infinity ? null : buckets[i + 1] - 1, n: 0 }));
   const byLevel: Record<string, number> = {};
