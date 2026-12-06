@@ -135,7 +135,7 @@ export function runQa(q: QaInput): { level: QaLevel; checks: QaCheck[]; words: n
   const allowed = q.allowedBrands.map(norm);
   const text = ` ${norm(all).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
   // Brand names that are also everyday Persian words cannot be checked by word matching.
-  const COMMON = new Set(['هدف', 'راحت', 'اتصال', 'پارس', 'رعد', 'صبا', 'توسن', 'وال', 'ایران', 'برکت', 'نوین', 'پیشرو', 'نگین']);
+  const COMMON = new Set(['هدف', 'راحت', 'اتصال', 'پارس', 'رعد', 'صبا', 'توسن', 'وال', 'ایران', 'برکت', 'نوین', 'پیشرو', 'نگین', 'بلین']);
   const foreign = q.knownBrands.filter(b => {
     if (COMMON.has(norm(b))) return false;
     const nb = norm(b).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

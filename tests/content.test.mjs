@@ -175,6 +175,8 @@ test("QA: «کتاب‌های جمع‌بندی» is a product heading, «نگی
   assert.equal(lvl(conclusion2, "no-conclusion"), "fail");
   const gem = runQa({ ...base, knownBrands: ["نگین"], above: `کنتاکتور ${words(70)}`, below: `## الف\nدکمه با نگین براق.\n## سوالات متداول\n${words(300)}` });
   assert.equal(lvl(gem, "brands"), "pass");
+  const blaine = runQa({ ...base, knownBrands: ["بلین"], above: `کنتاکتور ${words(70)}`, below: `## الف\nدرجه نرمی (بلین) حدود ۳۰۰۰ است.\n## سوالات متداول\n${words(300)}` });
+  assert.equal(lvl(blaine, "brands"), "pass");
   const cheque = runQa({ ...base, name: "دستگاه چک پرینتر", above: `دستگاه چک پرینتر ${words(70)}`, below: `## الف\nمبلغ را به ریال و حروف چاپ می‌کند.\n## سوالات متداول\n${words(300)}` });
   assert.equal(lvl(cheque, "no-price"), "pass");
   const other = runQa({ ...base, above: `کنتاکتور ${words(70)}`, below: `## الف\nفقط ۲۰۰ هزار ریال.\n## سوالات متداول\n${words(300)}` });
