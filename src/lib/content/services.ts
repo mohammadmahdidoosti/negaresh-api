@@ -57,6 +57,8 @@ export interface ServiceDraft {
   excerpt: string;
   bodyMd: string;
   faq: Array<{ q: string; a: string }>;
+  /** Problem sections («علامت»): button label, full H2 title, anchor id. */
+  symptoms: Array<{ id: string; label: string; title: string }>;
 }
 
 export const SERVICE_SYSTEM = `تو نویسندهٔ صفحه‌های خدمات «کاروان صنعت» هستی و فارسی روان و دقیق با نیم‌فاصلهٔ درست می‌نویسی.
@@ -69,16 +71,24 @@ export const SERVICE_SYSTEM = `تو نویسندهٔ صفحه‌های خدما�
 - زمان یا سرعت را قول نده («سریع‌ترین زمان»، «همان روز»).
 - «بهترین»، «ارزان‌ترین»، «تضمینی» و ادعای مطلق ممنوع. نظر یا امتیاز مشتری نساز.
 - فقط دانش فنی جاافتاده و مطمئن. هر جا مطمئن نیستی کلی بنویس. برند فقط از فهرست داده‌شده.
+صفحه «عیب‌یابی‌محور» است: کاربر اول مشکلش را انتخاب می‌کند، تشخیص کوتاه و کاربردی می‌خواند و برای همان مشکل درخواست تعمیر ثبت می‌کند.
+- در چک‌هایی که به کاربر می‌گویی فقط کارهای بی‌خطر بیاور (دیدن، بو کردن، شنیدن، سطح روغن و سوخت، باتری و کابل، کلید اضطراری). هر جا پای فشار هیدرولیک، برق اصلی، باز کردن قطعه یا بار معلق است، صریح بنویس که خودش دست نزند.
 خروجی دقیقاً با این قالب (هر برچسب در خط خودش):
 عنوان سئو: <حداکثر ۶۰ نویسه، با کلمهٔ اصلی در ابتدا>
-توضیح متا: <۱۲۰ تا ۱۵۵ نویسه، با کلمهٔ اصلی و دعوت به ثبت درخواست>
-معرفی: <۲ تا ۳ جمله که بلافاصله می‌گوید این صفحه چه خدمتی می‌دهد و چطور درخواست ثبت می‌شود>
+توضیح متا: <۱۲۰ تا ۱۵۵ نویسه، با کلمهٔ اصلی، اشاره به عیب‌یابی و دعوت به ثبت درخواست>
+معرفی: <۱ تا ۲ جمله: این صفحه کمک می‌کند علت مشکل را پیدا کنید و برای همان مشکل درخواست تعمیر ثبت کنید. با «این صفحه» شروع نکن.>
 # <H1 با کلمهٔ اصلی>
-<بخش‌ها با ## و زیربخش‌ها با ###: خرابی‌های رایج و علامت‌هایشان، کارهایی که در تعمیر انجام می‌شود، انواع دستگاه یا مدل‌ها اگر جست‌وجو شده، «عوامل مؤثر بر هزینهٔ تعمیر» (بدون عدد)، نکته‌های نگهداری برای کم کردن خرابی، و «چطور درخواست تعمیر ثبت کنم». هر جا مقایسه هست جدول Markdown.>
+## علامت: <برچسب کوتاه ۲ تا ۵ کلمه برای دکمه، مثل «روشن نمی‌شود»> | <تیتر کامل بخش با نام دستگاه، مثل «لیفتراک روشن نمی‌شود: علت‌ها و راه‌حل»>
+<یک جملهٔ خلاصه: بیشتر وقت‌ها علت چیست>
+<جدول Markdown با ستون‌های «علت احتمالی | نشانه | چه کسی» از رایج به نادر؛ ستون آخر فقط «خودتان چک کنید» یا «کار تعمیرکار»>
+**چک‌های ساده و بی‌خطر:** <فهرست ۲ تا ۴ موردی>
+**کی باید تعمیرکار بیاید:** <۱ تا ۲ جمله>
+(۵ تا ۸ بخش «علامت»، پرجست‌وجوترین و رایج‌ترین اول؛ هر بخش ۱۲۰ تا ۲۰۰ کلمه. علامت‌ها را از جست‌وجوهای داده‌شده و خرابی‌های رایج همین دستگاه انتخاب کن.)
+## <بخش‌های کلی بعد از علامت‌ها: انواع دستگاه و برندها و قطعه‌های پرمصرف (اگر جست‌وجو شده)، «عوامل مؤثر بر هزینهٔ تعمیر» (بدون عدد)، نکته‌های نگهداری>
 ## سؤالات متداول
 ### <سؤال>
 <پاسخ ۲ تا ۳ جمله>
-(۴ تا ۷ سؤال؛ بخش «نتیجه‌گیری» ننویس.)`;
+(۴ تا ۷ سؤال؛ بخش «نتیجه‌گیری» و «چطور درخواست ثبت کنم» ننویس، دکمه‌ها را قالب صفحه می‌گذارد.)`;
 
 export function serviceMessages(input: ServiceInput, store = ''): Array<{ role: 'system' | 'user'; content: string }> {
   const kw = input.keywords
@@ -103,6 +113,9 @@ ${owner ? `\nاطلاعات صاحب سایت:\n${owner}\n` : ''}${store ? `\n${
     },
   ];
 }
+
+const slugify = (s: string) =>
+  s.trim().replace(/[‌\s]+/g, '-').replace(/[^\p{L}\p{N}-]/gu, '').replace(/-+/g, '-').replace(/^-|-$/g, '');
 
 const LABEL = (name: string) => new RegExp(`^\\s*${name}\\s*[:：]\\s*(.+)$`, 'm');
 
@@ -129,7 +142,15 @@ export function parseServiceDraft(raw: string): ServiceDraft {
     }
     body = body.slice(0, faqHead.index) + (rest >= 0 ? faqText.slice(rest) : '');
   }
-  return { h1, seoTitle, metaDescription, excerpt, bodyMd: body.trim(), faq };
+  const symptoms: ServiceDraft['symptoms'] = [];
+  body = body.replace(/^##\s+علامت\s*[:：]\s*(.+?)\s*[|｜]\s*(.+)$/gm, (_m, label: string, title: string) => {
+    const base = slugify(label) || `mored-${symptoms.length + 1}`;
+    let id = base;
+    for (let n = 2; symptoms.some(x => x.id === id); n++) id = `${base}-${n}`;
+    symptoms.push({ id, label: label.trim(), title: title.trim() });
+    return `## ${title.trim()}`;
+  });
+  return { h1, seoTitle, metaDescription, excerpt, bodyMd: body.trim(), faq, symptoms };
 }
 
 export interface ServiceCheck {
@@ -163,13 +184,33 @@ export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'se
   checks.push(d.metaDescription.length >= 90 && d.metaDescription.length <= 170 ? { level: 'pass', name: 'توضیح متا' } : { level: 'warn', name: 'توضیح متا', detail: `${d.metaDescription.length} نویسه` });
   checks.push(d.faq.length >= 3 ? { level: 'pass', name: 'سؤالات متداول' } : { level: 'warn', name: 'سؤالات متداول', detail: `${d.faq.length} سؤال` });
   checks.push(words >= 500 ? { level: 'pass', name: 'طول متن' } : { level: 'warn', name: 'طول متن', detail: `${words} کلمه` });
+  checks.push(d.symptoms.length >= 4 ? { level: 'pass', name: 'بخش‌های علامت' } : { level: d.symptoms.length ? 'warn' : 'fail', name: 'بخش‌های علامت', detail: `${d.symptoms.length} بخش` });
   checks.push(/^##\s+/m.test(d.bodyMd) ? { level: 'pass', name: 'تیترهای H2' } : { level: 'fail', name: 'تیترهای H2' });
   const level = checks.some(c => c.level === 'fail') ? 'fail' : checks.some(c => c.level === 'warn') ? 'warn' : 'pass';
   return { level, checks, words };
 }
 
-const slugify = (s: string) =>
-  s.trim().replace(/[‌\s]+/g, '-').replace(/[^\p{L}\p{N}-]/gu, '').replace(/-+/g, '-').replace(/^-|-$/g, '');
+
+const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const textOf = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+
+/** Give each problem section's <h2> its anchor id and close the section with the store's request-button placeholder. */
+export function addSymptomAnchors(html: string, symptoms: ServiceDraft['symptoms']): string {
+  if (!symptoms.length) return html;
+  const parts = html.split(/(?=<h2[\s>])/);
+  let open: ServiceDraft['symptoms'][number] | null = null;
+  const out: string[] = [];
+  for (const part of parts) {
+    const m = part.match(/^<h2([^>]*)>([\s\S]*?)<\/h2>/);
+    if (!m) { out.push(part); continue; }
+    if (open) out[out.length - 1] = `${out[out.length - 1].trimEnd()}\n<div class="cs-srv-cta" data-issue="${esc(open.label)}"></div>\n`;
+    const hit = symptoms.find(x => x.title.replace(/\s+/g, ' ') === textOf(m[2]));
+    open = hit ?? null;
+    out.push(hit ? part.replace(/^<h2([^>]*)>/, `<h2${m[1].replace(/\s*id="[^"]*"/, '')} id="${esc(hit.id)}">`) : part);
+  }
+  if (open) out[out.length - 1] = `${out[out.length - 1].trimEnd()}\n<div class="cs-srv-cta" data-issue="${esc(open.label)}"></div>\n`;
+  return out.join('');
+}
 
 /** The REST body for `POST /wp-json/wp/v2/services` (always a draft). */
 export function servicePayload(d: ServiceDraft, html: string, input: ServiceInput, partIds: number[], today = new Date().toISOString().slice(0, 10)) {
@@ -190,6 +231,7 @@ export function servicePayload(d: ServiceDraft, html: string, input: ServiceInpu
       cs_srv_cities: (input.cities ?? []).join('، '),
       cs_srv_onsite: !!input.onsite,
       cs_srv_reviewer: input.reviewer?.trim() ?? '',
+      cs_srv_symptoms: JSON.stringify(d.symptoms.map(x => ({ id: x.id, label: x.label }))),
     },
   };
 }
@@ -215,7 +257,7 @@ async function build(input: ServiceInput) {
   const qa = checkServiceDraft(draft, input);
   const targets = matchCategories(draft.bodyMd).filter(t => t.products > 0);
   const linked = linkHtml(markdownToSafeHtml(draft.bodyMd), targets, 5);
-  const payload = servicePayload(draft, linked.html, input, partIds);
+  const payload = servicePayload(draft, addSymptomAnchors(linked.html, draft.symptoms), input, partIds);
   return { draft, qa, payload, links: linked.linked.map(t => t.name), partCategories: parts.map(c => c.name) };
 }
 

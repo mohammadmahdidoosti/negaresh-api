@@ -3,16 +3,25 @@ import assert from "node:assert/strict";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { tryNative: false, alias: { "@": new URL("../src", import.meta.url).pathname } });
-const { parseServiceDraft, checkServiceDraft, servicePayload, serviceMessages } = await jiti.import("../src/lib/content/services.ts");
+const { parseServiceDraft, checkServiceDraft, servicePayload, serviceMessages, addSymptomAnchors } = await jiti.import("../src/lib/content/services.ts");
 
 const RAW = `عنوان سئو: تعمیر لیفتراک | خرابی‌های رایج و ثبت درخواست تعمیر
 توضیح متا: تعمیر لیفتراک دیزلی، گازسوز و برقی با تعمیرکاران همکار کاروان صنعت؛ خرابی‌های رایج دکل، هیدرولیک و گیربکس را بشناسید و درخواست تعمیر ثبت کنید.
 معرفی: کاروان صنعت درخواست تعمیر لیفتراک شما را می‌گیرد و آن را با تعمیرکاران همکار هماهنگ می‌کند.
 # تعمیر لیفتراک
-## خرابی‌های رایج لیفتراک
+## علامت: روشن نمی‌شود | لیفتراک روشن نمی‌شود: علت‌ها و راه‌حل
+بیشتر وقت‌ها علت باتری یا سوخت‌رسانی است.
+| علت احتمالی | نشانه | چه کسی |
+|---|---|---|
+| باتری ضعیف | استارت کند | خودتان چک کنید |
+**چک‌های ساده و بی‌خطر:**
+- کابل باتری را ببینید.
+## علامت: دکل بالا نمی‌رود | دکل لیفتراک بالا نمی‌رود یا خودش پایین می‌آید
 نشتی جک بالابر و کند شدن دکل از رایج‌ترین خرابی‌هاست.
-### سیستم هیدرولیک
+## علامت: فرمان سنگین است | فرمان لیفتراک سنگین شده
 پمپ هیدرولیک و کاسه‌نمدها.
+## علامت: فرمان سنگین است | فرمان لیفتراک گیر می‌کند
+اوربیتال فرمان.
 ## عوامل مؤثر بر هزینهٔ تعمیر
 نوع موتور، قطعه و تعمیر در محل.
 ## سؤالات متداول
@@ -34,7 +43,11 @@ test("service draft: labels, H1 and FAQ are split out; the FAQ leaves the body",
   assert.equal(d.faq[0].q, "تعمیر در محل انجام می‌شود؟");
   assert.ok(!/سؤالات متداول/.test(d.bodyMd));
   assert.ok(!/عنوان سئو|توضیح متا|معرفی:/.test(d.bodyMd));
-  assert.match(d.bodyMd, /^## خرابی‌های رایج لیفتراک/m);
+  assert.equal(d.symptoms.length, 4);
+  assert.deepEqual(d.symptoms[0], { id: "روشن-نمی-شود", label: "روشن نمی‌شود", title: "لیفتراک روشن نمی‌شود: علت‌ها و راه‌حل" });
+  assert.equal(d.symptoms[3].id, "فرمان-سنگین-است-2");
+  assert.match(d.bodyMd, /^## لیفتراک روشن نمی‌شود: علت‌ها و راه‌حل$/m);
+  assert.ok(!/علامت:/.test(d.bodyMd));
 });
 
 test("service QA: false claims, prices, addresses and unrequested on-site promises fail; a clean draft does not", () => {
@@ -76,3 +89,21 @@ test("service prompt: partner wording, no prices, keywords and owner facts inclu
   assert.match(user.content, /شهرهای تحت پوشش: اصفهان/);
   assert.match(user.content, /تعمیر در محل/);
 });
+
+test("service HTML: problem sections get their anchor id and end with the request placeholder; other sections do not", () => {
+  const { markdownToSafeHtml } = { markdownToSafeHtml: (x) => x };
+  const html = `<p>intro</p><h2>لیفتراک روشن نمی‌شود: علت‌ها و راه‌حل</h2><p>a</p><h2>دکل لیفتراک بالا نمی‌رود یا خودش پایین می‌آید</h2><p>b</p><h2>عوامل مؤثر بر هزینهٔ تعمیر</h2><p>c</p>`;
+  const sy = [
+    { id: "روشن-نمی‌شود", label: "روشن نمی‌شود", title: "لیفتراک روشن نمی‌شود: علت‌ها و راه‌حل" },
+    { id: "دکل-بالا-نمی‌رود", label: "دکل \"بالا\" نمی‌رود", title: "دکل لیفتراک بالا نمی‌رود یا خودش پایین می‌آید" },
+  ];
+  const out = addSymptomAnchors(markdownToSafeHtml(html), sy);
+  assert.match(out, /<h2 id="روشن-نمی‌شود">/);
+  assert.match(out, /<h2 id="دکل-بالا-نمی‌رود">/);
+  assert.match(out, /<h2>عوامل مؤثر/);
+  assert.equal((out.match(/cs-srv-cta/g) || []).length, 2);
+  assert.match(out, /<p>a<\/p>\n<div class="cs-srv-cta" data-issue="روشن نمی‌شود"><\/div>\n<h2 id="دکل/);
+  assert.match(out, /data-issue="دکل &quot;بالا&quot; نمی‌رود"><\/div>\n<h2>عوامل/);
+  assert.equal(addSymptomAnchors(html, []), html);
+});
+
