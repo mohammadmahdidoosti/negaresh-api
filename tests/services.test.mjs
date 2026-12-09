@@ -143,3 +143,12 @@ test("service QA warns when the SEO title lacks «هزینه»", () => {
   const bad = checkServiceDraft({ ...d, seoTitle: "تعمیر لیفتراک | خرابی‌های رایج" }, { service: "تعمیر لیفتراک" }).checks.find(c => c.name === "هزینه در عنوان");
   assert.equal(bad.level, "warn");
 });
+
+test("service QA: «سریال» is not a price, «۲ میلیون تومان» and «ریال» are", () => {
+  const d = parseServiceDraft(RAW);
+  const svc = { service: "تعمیر لیفتراک" };
+  const money = x => checkServiceDraft({ ...d, bodyMd: `${d.bodyMd}\n\n${x}` }, svc).checks.find(c => c.name === "عدد قیمت در متن").level;
+  assert.equal(money("پورت سریال و ارتباط RS485 را بررسی کنید."), "pass");
+  assert.equal(money("هزینه حدود ۲ میلیون تومان است."), "fail");
+  assert.equal(money("مبلغ به ریال اعلام می‌شود."), "fail");
+});
