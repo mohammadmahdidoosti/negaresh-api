@@ -124,3 +124,14 @@ test("pillar prompt lists cluster pages; cluster prompt links the pillar", () =>
   const [, u2] = serviceMessages({ service: "تعمیر لیفتراک برقی", keywords: [{ q: "تعمیر لیفتراک برقی" }], pillar: { name: "تعمیر لیفتراک", url: "https://caravansanat.com/repair/تعمیر-لیفتراک/" } });
   assert.match(u2.content, /زیرمجموعهٔ «تعمیر لیفتراک»/);
 });
+
+test("pillar: every cluster page is listed in the closing guides block", async () => {
+  const { addClusterGuides } = await jiti.import("../src/lib/content/services.ts");
+  const out = addClusterGuides("<p>x</p>", "تعمیر لیفتراک", [
+    { name: "تعمیر لیفتراک برقی", url: "https://caravansanat.com/repair/تعمیر-لیفتراک/برقی/", covers: "باتری و شارژر" },
+    { name: "تعمیر جک پالت", url: "https://caravansanat.com/repair/تعمیر-لیفتراک/جک-پالت/", covers: "" },
+  ]);
+  assert.match(out, /<h2 id="rahnama">راهنماهای تخصصی تعمیر لیفتراک<\/h2>/);
+  assert.equal((out.match(/<li><a href=/g) || []).length, 2);
+  assert.equal(addClusterGuides("<p>x</p>", "s", []), "<p>x</p>");
+});

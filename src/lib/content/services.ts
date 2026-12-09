@@ -225,6 +225,13 @@ export function addSymptomAnchors(html: string, symptoms: ServiceDraft['symptoms
   return out.join('');
 }
 
+/** A pillar lists every cluster page in a fixed «راهنماهای تخصصی» block at the end, whatever the text linked. */
+export function addClusterGuides(html: string, service: string, clusters: Array<{ name: string; url: string; covers: string }>): string {
+  if (!clusters.length) return html;
+  const items = clusters.map(c => `<li><a href="${esc(c.url)}">${esc(c.name)}</a>${c.covers ? `: ${esc(c.covers)}` : ''}</li>`).join('');
+  return `${html.trimEnd()}\n<h2 id="rahnama">راهنماهای تخصصی ${esc(service.trim())}</h2>\n<ul class="cs-srv-guides">${items}</ul>\n`;
+}
+
 /** A cluster page links back to its pillar; when the model did not, add one sentence after the first paragraph. */
 export function ensurePillarLink(html: string, pillar: { name: string; url: string }): string {
   const href = (u: string) => u.replace(/\/$/, '');
@@ -282,6 +289,7 @@ async function build(input: ServiceInput) {
   const linked = linkHtml(markdownToSafeHtml(draft.bodyMd), targets, 5);
   let html = addSymptomAnchors(linked.html, draft.symptoms);
   if (input.pillar) html = ensurePillarLink(html, input.pillar);
+  if (input.clusters?.length) html = addClusterGuides(html, input.service, input.clusters);
   const payload = servicePayload(draft, html, input, partIds);
   return { draft, qa, payload, links: linked.linked.map(t => t.name), partCategories: parts.map(c => c.name) };
 }
