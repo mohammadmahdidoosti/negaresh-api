@@ -154,7 +154,8 @@ test("service QA: «سریال» is not a price, «۲ میلیون تومان» 
 });
 
 test("service QA blocks soft on-site and warranty promises but not «در محلی امن»", () => {
-  const d = parseServiceDraft(RAW);
+  const raw = parseServiceDraft(RAW);
+  const d = { ...raw, faq: raw.faq.slice(1), bodyMd: raw.bodyMd.replace("و تعمیر در محل", "و نوع خرابی") };
   const svc = { service: "تعمیر لیفتراک" };
   const lvl = (x, name) => checkServiceDraft({ ...d, bodyMd: `${d.bodyMd}\n\n${x}` }, svc).checks.find(c => c.name === name).level;
   assert.equal(lvl("برخی خرابی‌ها ممکن است در محل انجام شود.", "قول تعمیر در محل"), "fail");
