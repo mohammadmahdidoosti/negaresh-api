@@ -1,11 +1,12 @@
 /**
+ * GET  /api/v1/services/drafts?id=<post id> — one service page as the store holds it (read-only).
  * POST /api/v1/services/drafts { action: "preview" | "draft", service, keywords, partCategories?, cities?, onsite?,
  *   reviewer?, prices?, notes?, slug?, parent?, words? }
  * - preview: the service page (text, FAQ, meta, REST payload, QA) without writing anything.
  * - draft:   the same page saved as a DRAFT `cs_service` in the store (refused when QA fails). Nothing is published.
  */
 import { requireApiKey } from '@/lib/api/auth';
-import { draft, preview, type ServiceInput } from '@/lib/content/services';
+import { draft, inspect, preview, type ServiceInput } from '@/lib/content/services';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,6 +45,18 @@ function parseServiceInput(b: Record<string, unknown>): ServiceInput | string {
     parent: Number(b.parent) > 0 ? Number(b.parent) : undefined,
     words: Number(b.words) || undefined,
   };
+}
+
+export async function GET(request: Request) {
+  const denied = requireApiKey(request);
+  if (denied) return denied;
+  const id = Number(new URL(request.url).searchParams.get('id'));
+  if (!(id > 0)) return fail(400, 'bad_request', 'id لازم است.');
+  try {
+    return Response.json({ ok: true, page: await inspect(id) }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (error) {
+    return fail(502, 'inspect_failed', error instanceof Error ? error.message : String(error));
+  }
 }
 
 export async function POST(request: Request) {

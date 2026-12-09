@@ -3,8 +3,9 @@
  * Caravansanat takes the calls and refers a partner technician; it is NOT a workshop itself, so the copy must never
  * claim «کارگاه ما» / «تکنسین‌های ما», an official dealership, or an address in a city.
  *
- * Nothing here publishes: draft() saves a DRAFT of the store's `cs_service` post type (REST base `services`,
- * meta `cs_srv_*`, see the developer brief of 1405-09-18); preview() returns the same payload without writing.
+ * Nothing here publishes: draft() saves a DRAFT of the store's repair post type (REST base `services`, public URL
+ * /repair/{slug}/, meta `cs_srv_*`, see the developer brief of 1405-09-18); preview() returns the same payload
+ * without writing; inspect() reads one page back (context=edit) to check how the store stored it.
  * Prices are never written by the model: a price table only comes from the owner (`prices`), the text may only
  * explain what affects the price.
  */
@@ -14,7 +15,7 @@ import { linkHtml, matchCategories } from './blog';
 import { DEFAULT_DRAFT_MODEL } from './pipeline';
 import { fetchProductData } from './site';
 import { allKnownBrands, findCategory, wpTermIdOf } from './taxonomy';
-import { wpSend } from './wp';
+import { wpGet, wpSend } from './wp';
 
 export interface ServiceKeyword {
   q: string;
@@ -179,7 +180,7 @@ export function servicePayload(d: ServiceDraft, html: string, input: ServiceInpu
       cs_srv_prices_updated: prices.length ? today : '',
       cs_srv_part_cats: partIds.join(','),
       cs_srv_related: '',
-      cs_srv_cities: (input.cities ?? []).join(','),
+      cs_srv_cities: (input.cities ?? []).join('، '),
       cs_srv_onsite: !!input.onsite,
       cs_srv_reviewer: input.reviewer?.trim() ?? '',
     },
@@ -230,5 +231,19 @@ export async function draft(input: ServiceInput) {
     objectID: r.data.id,
     meta: { rank_math_title: b.draft.seoTitle, rank_math_description: b.draft.metaDescription, rank_math_focus_keyword: input.service.trim() },
   });
-  return { saved: true as const, draftId: r.data.id, rankMath: rm.status === 200, ...b };
+  return { saved: true as const, draftId: r.data.id, previewUrl: previewUrl(r.data.id), rankMath: rm.status === 200, ...b };
+}
+
+/** Admin-only preview of a draft (the store's post type is `cs_repair`). */
+export const previewUrl = (id: number) => `https://caravansanat.com/?post_type=cs_repair&p=${id}&preview=true`;
+
+/** One service page as the store holds it (read-only): title, slug, status, link, excerpt and the cs_srv_* meta. */
+export async function inspect(id: number) {
+  const r = await wpGet<{ id: number; slug: string; status: string; link: string; parent?: number; title: { raw?: string }; excerpt: { raw?: string }; content: { raw?: string }; meta?: Record<string, unknown> }>(
+    `/wp-json/wp/v2/services/${id}?context=edit&_fields=id,slug,status,link,parent,title,excerpt,content,meta`,
+  );
+  if (r.status !== 200 || !r.data) throw new Error(`خواندن صفحهٔ خدمت ${id} ناموفق بود (${r.status}): ${r.error ?? ''}`);
+  const d = r.data;
+  const meta = Object.fromEntries(Object.entries(d.meta ?? {}).filter(([k]) => k.startsWith('cs_srv_')));
+  return { id: d.id, slug: decodeURIComponent(d.slug), status: d.status, link: decodeURI(d.link), parent: d.parent ?? 0, title: d.title.raw ?? '', excerpt: d.excerpt.raw ?? '', contentChars: (d.content.raw ?? '').length, meta, previewUrl: previewUrl(d.id) };
 }

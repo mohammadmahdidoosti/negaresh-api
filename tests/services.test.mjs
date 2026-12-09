@@ -56,7 +56,7 @@ test("service payload: always a draft, prices only from the owner, meta keys of 
   assert.equal(p.meta.cs_srv_prices, "[]");
   assert.equal(p.meta.cs_srv_prices_updated, "");
   assert.equal(p.meta.cs_srv_part_cats, "12,34");
-  assert.equal(p.meta.cs_srv_cities, "تهران,اصفهان");
+  assert.equal(p.meta.cs_srv_cities, "تهران، اصفهان");
   assert.equal(p.meta.cs_srv_onsite, true);
   assert.equal(JSON.parse(p.meta.cs_srv_faq).length, 3);
   const priced = servicePayload(d, "", { service: "تعمیر لیفتراک", keywords: [], prices: [{ job: "تعویض کاسه‌نمد جک", range: "۲ تا ۴ میلیون" }, { job: "", range: "x" }] }, [], "2026-12-09");
