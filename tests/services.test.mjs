@@ -152,3 +152,14 @@ test("service QA: «سریال» is not a price, «۲ میلیون تومان» 
   assert.equal(money("هزینه حدود ۲ میلیون تومان است."), "fail");
   assert.equal(money("مبلغ به ریال اعلام می‌شود."), "fail");
 });
+
+test("service QA blocks soft on-site and warranty promises but not «در محلی امن»", () => {
+  const d = parseServiceDraft(RAW);
+  const svc = { service: "تعمیر لیفتراک" };
+  const lvl = (x, name) => checkServiceDraft({ ...d, bodyMd: `${d.bodyMd}\n\n${x}` }, svc).checks.find(c => c.name === name).level;
+  assert.equal(lvl("برخی خرابی‌ها ممکن است در محل انجام شود.", "قول تعمیر در محل"), "fail");
+  assert.equal(lvl("دستگاه را در محلی امن متوقف کنید.", "قول تعمیر در محل"), "pass");
+  assert.equal(lvl("دستگاه را در محل امن نگه دارید.", "قول تعمیر در محل"), "pass");
+  assert.equal(lvl("تعمیرکاران برای تعمیرات ضمانت ارائه می‌دهند.", "قول ضمانت"), "fail");
+  assert.equal(checkServiceDraft({ ...d, bodyMd: `${d.bodyMd}\n\nکار ضمانت دارد.` }, { ...svc, notes: "ضمانت سه‌ماهه" }).checks.find(c => c.name === "قول ضمانت").level, "pass");
+});
