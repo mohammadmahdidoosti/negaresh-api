@@ -37,14 +37,18 @@ test("service draft: labels, H1 and FAQ are split out; the FAQ leaves the body",
   assert.match(d.bodyMd, /^## خرابی‌های رایج لیفتراک/m);
 });
 
-test("service QA: false claims, prices and addresses fail; a clean draft does not", () => {
-  const ok = parseServiceDraft(RAW);
-  assert.notEqual(checkServiceDraft(ok, { service: "تعمیر لیفتراک" }).level, "fail");
-  for (const bad of ["تکنسین‌های ما در محل حاضر می‌شوند.", "ما نمایندگی رسمی تویوتا هستیم.", "دستمزد از ۵۰۰ هزار تومان شروع می‌شود.", "آدرس: خیابان آزادی پلاک ۲", "بهترین تعمیرکار شهر"]) {
-    const d = { ...ok, bodyMd: `${ok.bodyMd}\n\n${bad}` };
-    assert.equal(checkServiceDraft(d, { service: "تعمیر لیفتراک" }).level, "fail", bad);
+test("service QA: false claims, prices, addresses and unrequested on-site promises fail; a clean draft does not", () => {
+  const ok = parseServiceDraft(RAW); // its FAQ promises on-site repair
+  const clean = { ...ok, faq: ok.faq.slice(1), bodyMd: ok.bodyMd.replace("و تعمیر در محل", "و نوع خرابی") };
+  const svc = { service: "تعمیر لیفتراک" };
+  assert.notEqual(checkServiceDraft(clean, svc).level, "fail");
+  assert.notEqual(checkServiceDraft(ok, { ...svc, onsite: true }).level, "fail");
+  assert.equal(checkServiceDraft(ok, svc).level, "fail");
+  for (const bad of ["تکنسین‌های ما در محل حاضر می‌شوند.", "ما نمایندگی رسمی تویوتا هستیم.", "دستمزد از ۵۰۰ هزار تومان شروع می‌شود.", "آدرس: خیابان آزادی پلاک ۲", "بهترین تعمیرکار شهر", "تعمیرکاران همکار به محل شما اعزام می‌شوند.", "تعمیر در محل انجام می‌شود.", "در سریع‌ترین زمان ممکن تأمین می‌شود."]) {
+    assert.equal(checkServiceDraft({ ...clean, bodyMd: `${clean.bodyMd}\n\n${bad}` }, svc).level, "fail", bad);
   }
-  assert.equal(checkServiceDraft({ ...ok, h1: "سرویس لیفتراک" }, { service: "تعمیر لیفتراک" }).level, "fail");
+  assert.notEqual(checkServiceDraft({ ...clean, bodyMd: `${clean.bodyMd}\n\nدستگاه را در محلی امن متوقف کنید.` }, svc).level, "fail");
+  assert.equal(checkServiceDraft({ ...clean, h1: "سرویس لیفتراک" }, svc).level, "fail");
 });
 
 test("service payload: always a draft, prices only from the owner, meta keys of the brief", () => {

@@ -45,6 +45,8 @@ export interface ServiceInput {
   notes?: string;
   slug?: string;
   parent?: number;
+  /** Rewrite this existing DRAFT instead of creating a new one. */
+  id?: number;
   words?: number;
 }
 
@@ -63,6 +65,8 @@ export const SERVICE_SYSTEM = `تو نویسندهٔ صفحه‌های خدما�
 - هرگز ننویس «کارگاه ما»، «تکنسین‌های ما»، «تعمیرگاه ما»، «نمایندگی رسمی» یا «نمایندگی مجاز». بنویس «تعمیرکاران همکار کاروان صنعت».
 - هیچ عدد قیمت، دستمزد، تومان، درصد تخفیف یا مدت ضمانت ننویس. فقط عواملی را که روی هزینه اثر دارند توضیح بده.
 - آدرس، شمارهٔ تلفن، ساعت کاری و ادعای «۲۴ ساعته» یا «فوری» ننویس مگر در «اطلاعات صاحب سایت» آمده باشد.
+- «تعمیر در محل» یا «اعزام تعمیرکار» را فقط وقتی بنویس که در «اطلاعات صاحب سایت» آمده باشد؛ وگرنه نه قولش را بده و نه ردش کن.
+- زمان یا سرعت را قول نده («سریع‌ترین زمان»، «همان روز»).
 - «بهترین»، «ارزان‌ترین»، «تضمینی» و ادعای مطلق ممنوع. نظر یا امتیاز مشتری نساز.
 - فقط دانش فنی جاافتاده و مطمئن. هر جا مطمئن نیستی کلی بنویس. برند فقط از فهرست داده‌شده.
 خروجی دقیقاً با این قالب (هر برچسب در خط خودش):
@@ -136,10 +140,11 @@ export interface ServiceCheck {
 
 const CLAIMS = /(کارگاه|تعمیرگاه|تکنسین(?:‌|\s)?های|تعمیرکاران)\s+ما|نمایندگی\s+(رسمی|مجاز)|بهترین|ارزان(?:‌|\s)?ترین|تضمینی|۲۴\s*ساعته|24\s*ساعته/u;
 const MONEY = /(تومان|ریال|[0-9۰-۹][0-9۰-۹,٬.]*\s*(هزار|میلیون)|٪\s*تخفیف|درصد\s*تخفیف)/u;
+const ONSITE = /(تعمیر|سرویس|عیب‌یابی|عیب یابی)\s+(در|به)\s+محل|اعزام|به\s+محل\s+(شما|کار|مشتری)|سریع(‌|\s)?ترین\s+زمان|همان\s+روز/u;
 const ADDRESS = /(خیابان|کوچه|پلاک|بلوار)\s+[^\s]+|۰۲۱|021|09[0-9]{2}|۰۹[۰-۹]{2}/u;
 
 /** Guard rails for a service draft; a `fail` blocks saving. */
-export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'service' | 'notes'>): { level: ServiceCheck['level']; checks: ServiceCheck[]; words: number } {
+export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'service' | 'notes' | 'onsite'>): { level: ServiceCheck['level']; checks: ServiceCheck[]; words: number } {
   const all = [d.h1, d.seoTitle, d.metaDescription, d.excerpt, d.bodyMd, ...d.faq.flatMap(f => [f.q, f.a])].join('\n');
   const words = d.bodyMd.split(/\s+/).filter(Boolean).length;
   const key = input.service.trim().replace(/\s+/g, ' ');
@@ -151,6 +156,8 @@ export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'se
   checks.push(money ? { level: 'fail', name: 'عدد قیمت در متن', detail: money[0] } : { level: 'pass', name: 'عدد قیمت در متن' });
   const addr = input.notes ? null : all.match(ADDRESS);
   checks.push(addr ? { level: 'fail', name: 'آدرس یا تلفن', detail: addr[0] } : { level: 'pass', name: 'آدرس یا تلفن' });
+  const onsite = input.onsite ? null : all.match(ONSITE);
+  checks.push(onsite ? { level: 'fail', name: 'قول تعمیر در محل', detail: onsite[0] } : { level: 'pass', name: 'قول تعمیر در محل' });
   checks.push(d.h1 && flat(d.h1).includes(flat(key)) ? { level: 'pass', name: 'کلمهٔ اصلی در H1' } : { level: 'fail', name: 'کلمهٔ اصلی در H1', detail: d.h1 || 'H1 ندارد' });
   checks.push(d.seoTitle && d.seoTitle.length <= 65 && flat(d.seoTitle).includes(flat(key)) ? { level: 'pass', name: 'عنوان سئو' } : { level: 'warn', name: 'عنوان سئو', detail: d.seoTitle || 'ندارد' });
   checks.push(d.metaDescription.length >= 90 && d.metaDescription.length <= 170 ? { level: 'pass', name: 'توضیح متا' } : { level: 'warn', name: 'توضیح متا', detail: `${d.metaDescription.length} نویسه` });
@@ -221,7 +228,7 @@ export async function preview(input: ServiceInput) {
 export async function draft(input: ServiceInput) {
   const b = await build(input);
   if (b.qa.level === 'fail') return { saved: false as const, ...b };
-  const r = await wpSend<{ id: number; link: string }>('/wp-json/wp/v2/services', b.payload);
+  const r = await wpSend<{ id: number; link: string }>(input.id ? `/wp-json/wp/v2/services/${input.id}` : '/wp-json/wp/v2/services', b.payload);
   if ((r.status !== 201 && r.status !== 200) || !r.data?.id) {
     const hint = r.status === 404 ? ' (نوع محتوای cs_service هنوز در فروشگاه ساخته نشده یا show_in_rest ندارد)' : '';
     throw new Error(`ذخیرهٔ پیش‌نویس خدمت ناموفق بود (${r.status})${hint}: ${r.error ?? ''}`);

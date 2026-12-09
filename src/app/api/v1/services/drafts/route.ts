@@ -1,7 +1,7 @@
 /**
  * GET  /api/v1/services/drafts?id=<post id> — one service page as the store holds it (read-only).
  * POST /api/v1/services/drafts { action: "preview" | "draft", service, keywords, partCategories?, cities?, onsite?,
- *   reviewer?, prices?, notes?, slug?, parent?, words? }
+ *   reviewer?, prices?, notes?, slug?, parent?, words?, id? }   (id = rewrite that existing draft)
  * - preview: the service page (text, FAQ, meta, REST payload, QA) without writing anything.
  * - draft:   the same page saved as a DRAFT `cs_service` in the store (refused when QA fails). Nothing is published.
  */
@@ -43,6 +43,7 @@ function parseServiceInput(b: Record<string, unknown>): ServiceInput | string {
     notes: typeof b.notes === 'string' ? b.notes.slice(0, 3000) : undefined,
     slug: typeof b.slug === 'string' ? b.slug : undefined,
     parent: Number(b.parent) > 0 ? Number(b.parent) : undefined,
+    id: Number(b.id) > 0 ? Number(b.id) : undefined,
     words: Number(b.words) || undefined,
   };
 }
