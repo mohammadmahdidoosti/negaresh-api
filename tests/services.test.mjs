@@ -5,7 +5,7 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { tryNative: false, alias: { "@": new URL("../src", import.meta.url).pathname } });
 const { parseServiceDraft, checkServiceDraft, servicePayload, serviceMessages, addSymptomAnchors } = await jiti.import("../src/lib/content/services.ts");
 
-const RAW = `عنوان سئو: تعمیر لیفتراک | خرابی‌های رایج و ثبت درخواست تعمیر
+const RAW = `عنوان سئو: تعمیر لیفتراک: عیب‌یابی و هزینهٔ تقریبی
 توضیح متا: تعمیر لیفتراک دیزلی، گازسوز و برقی با تعمیرکاران همکار کاروان صنعت؛ خرابی‌های رایج دکل، هیدرولیک و گیربکس را بشناسید و درخواست تعمیر ثبت کنید.
 معرفی: کاروان صنعت درخواست تعمیر لیفتراک شما را می‌گیرد و آن را با تعمیرکاران همکار هماهنگ می‌کند.
 # تعمیر لیفتراک
@@ -134,4 +134,12 @@ test("pillar: every cluster page is listed in the closing guides block", async (
   assert.match(out, /<h2 id="rahnama">راهنماهای تخصصی تعمیر لیفتراک<\/h2>/);
   assert.equal((out.match(/<li><a href=/g) || []).length, 2);
   assert.equal(addClusterGuides("<p>x</p>", "s", []), "<p>x</p>");
+});
+
+test("service QA warns when the SEO title lacks «هزینه»", () => {
+  const d = parseServiceDraft(RAW);
+  const ok = checkServiceDraft(d, { service: "تعمیر لیفتراک" }).checks.find(c => c.name === "هزینه در عنوان");
+  assert.equal(ok.level, "pass");
+  const bad = checkServiceDraft({ ...d, seoTitle: "تعمیر لیفتراک | خرابی‌های رایج" }, { service: "تعمیر لیفتراک" }).checks.find(c => c.name === "هزینه در عنوان");
+  assert.equal(bad.level, "warn");
 });
