@@ -1,0 +1,62 @@
+/**
+ * POST /api/v1/services/drafts { action: "preview" | "draft", service, keywords, partCategories?, cities?, onsite?,
+ *   reviewer?, prices?, notes?, slug?, parent?, words? }
+ * - preview: the service page (text, FAQ, meta, REST payload, QA) without writing anything.
+ * - draft:   the same page saved as a DRAFT `cs_service` in the store (refused when QA fails). Nothing is published.
+ */
+import { requireApiKey } from '@/lib/api/auth';
+import { draft, preview, type ServiceInput } from '@/lib/content/services';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 600;
+
+const fail = (status: number, code: string, message: string) => Response.json({ ok: false, error: { code, message } }, { status });
+
+const list = (v: unknown, max: number) => (Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean).slice(0, max) : []);
+
+function parseServiceInput(b: Record<string, unknown>): ServiceInput | string {
+  if (typeof b.service !== 'string' || !b.service.trim()) return 'service لازم است.';
+  const keywords = Array.isArray(b.keywords)
+    ? b.keywords
+        .map(k => (typeof k === 'string' ? { q: k } : k && typeof k === 'object' ? { q: String((k as { q?: unknown }).q ?? ''), volume: Number((k as { volume?: unknown }).volume) || undefined, intent: typeof (k as { intent?: unknown }).intent === 'string' ? String((k as { intent?: unknown }).intent) : undefined } : { q: '' }))
+        .filter(k => k.q.trim())
+        .slice(0, 60)
+    : [];
+  if (!keywords.length) return 'keywords لازم است.';
+  const prices = Array.isArray(b.prices)
+    ? b.prices
+        .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object')
+        .map(p => ({ job: String(p.job ?? '').trim(), range: String(p.range ?? '').trim(), note: p.note ? String(p.note).trim() : undefined }))
+        .filter(p => p.job && p.range)
+        .slice(0, 20)
+    : [];
+  return {
+    service: b.service,
+    keywords,
+    partCategories: list(b.partCategories, 6),
+    cities: list(b.cities, 40),
+    onsite: b.onsite === true,
+    reviewer: typeof b.reviewer === 'string' ? b.reviewer : undefined,
+    prices,
+    notes: typeof b.notes === 'string' ? b.notes.slice(0, 3000) : undefined,
+    slug: typeof b.slug === 'string' ? b.slug : undefined,
+    parent: Number(b.parent) > 0 ? Number(b.parent) : undefined,
+    words: Number(b.words) || undefined,
+  };
+}
+
+export async function POST(request: Request) {
+  const denied = requireApiKey(request);
+  if (denied) return denied;
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const input = parseServiceInput(body);
+  if (typeof input === 'string') return fail(400, 'bad_request', input);
+  try {
+    if (body.action === 'preview') return Response.json({ ok: true, ...(await preview(input)) });
+    if (body.action === 'draft') return Response.json({ ok: true, ...(await draft(input)) });
+    return fail(400, 'unknown_action', 'action باید preview یا draft باشد.');
+  } catch (error) {
+    return fail(502, 'service_failed', error instanceof Error ? error.message : String(error));
+  }
+}
