@@ -2,7 +2,7 @@
  * GET  /api/v1/blog/drafts?clusters=1[&min=3] — posts grouped by topic (consolidation candidates). Read-only.
  * POST /api/v1/blog/drafts { action: "consolidate", postIds, title? } — one guide from a group, saved as a DRAFT.
  * POST /api/v1/blog/drafts { action: "strengthen", postId, searches? } — the post with table/FAQ/links, as a DRAFT copy.
- * POST /api/v1/blog/drafts { action: "write", topic, searches, title?, words? } — a new article for a topic with no post, as a DRAFT.
+ * POST /api/v1/blog/drafts { action: "write", topic, searches, title?, words?, cta?: { text, url } } — a new article for a topic with no post, as a DRAFT.
  * Nothing is published here.
  */
 import { requireApiKey } from '@/lib/api/auth';
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
-  const body = (await request.json().catch(() => ({}))) as { action?: string; postIds?: unknown; postId?: number; title?: string; searches?: unknown; topic?: string; words?: number };
+  const body = (await request.json().catch(() => ({}))) as { action?: string; postIds?: unknown; postId?: number; title?: string; searches?: unknown; topic?: string; words?: number; cta?: { text?: unknown; url?: unknown } };
   try {
     if (body.action === 'consolidate') {
       const ids = Array.isArray(body.postIds) ? body.postIds.map(Number).filter(n => n > 0).slice(0, 25) : [];
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     if (body.action === 'write') {
       const searches = Array.isArray(body.searches) ? body.searches.map(String).filter(Boolean).slice(0, 20) : [];
       if (typeof body.topic !== 'string' || !body.topic.trim()) return fail(400, 'bad_request', 'topic لازم است.');
-      return Response.json({ ok: true, ...(await write(body.topic, searches, { title: typeof body.title === 'string' ? body.title : undefined, words: Number(body.words) || undefined })) });
+      return Response.json({ ok: true, ...(await write(body.topic, searches, { title: typeof body.title === 'string' ? body.title : undefined, words: Number(body.words) || undefined, cta: body.cta && typeof body.cta.url === 'string' && typeof body.cta.text === 'string' ? { text: body.cta.text, url: body.cta.url } : undefined })) });
     }
     return fail(400, 'unknown_action', 'action باید consolidate، strengthen یا write باشد.');
   } catch (error) {

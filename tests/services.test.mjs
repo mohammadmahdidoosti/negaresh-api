@@ -107,3 +107,20 @@ test("service HTML: problem sections get their anchor id and end with the reques
   assert.equal(addSymptomAnchors(html, []), html);
 });
 
+
+test("cluster pages: the pillar link is kept when present and added after the first paragraph when missing", async () => {
+  const { ensurePillarLink } = await jiti.import("../src/lib/content/services.ts");
+  const p = { name: "تعمیر لیفتراک", url: "https://caravansanat.com/repair/تعمیر-لیفتراک/" };
+  const withLink = `<p>متن <a href="https://caravansanat.com/repair/%D8%AA%D8%B9%D9%85%DB%8C%D8%B1-%D9%84%DB%8C%D9%81%D8%AA%D8%B1%D8%A7%DA%A9">تعمیر لیفتراک</a></p><h2>x</h2>`;
+  assert.equal(ensurePillarLink(withLink, p), withLink);
+  const out = ensurePillarLink("<p>اول</p><p>دوم</p>", p);
+  assert.match(out, /^<p>اول<\/p>\n<p>این راهنما بخشی از <a href="https:\/\/caravansanat.com\/repair\/تعمیر-لیفتراک\/">تعمیر لیفتراک<\/a>/);
+});
+
+test("pillar prompt lists cluster pages; cluster prompt links the pillar", () => {
+  const [, u1] = serviceMessages({ service: "تعمیر لیفتراک", keywords: [{ q: "تعمیر لیفتراک" }], clusters: [{ name: "تعمیر لیفتراک برقی", url: "https://caravansanat.com/repair/تعمیر-لیفتراک/برقی/", covers: "باتری، شارژر، برد" }] });
+  assert.match(u1.content, /راهنمای کامل/);
+  assert.match(u1.content, /\[تعمیر لیفتراک برقی\]\(https:\/\/caravansanat.com\/repair\/تعمیر-لیفتراک\/برقی\/\)/);
+  const [, u2] = serviceMessages({ service: "تعمیر لیفتراک برقی", keywords: [{ q: "تعمیر لیفتراک برقی" }], pillar: { name: "تعمیر لیفتراک", url: "https://caravansanat.com/repair/تعمیر-لیفتراک/" } });
+  assert.match(u2.content, /زیرمجموعهٔ «تعمیر لیفتراک»/);
+});

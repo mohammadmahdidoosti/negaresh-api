@@ -48,6 +48,10 @@ export interface ServiceInput {
   /** Rewrite this existing DRAFT instead of creating a new one. */
   id?: number;
   words?: number;
+  /** Topics that have their own page (pillar-cluster): the matching section stays a short summary with a link. */
+  clusters?: Array<{ name: string; url: string; covers: string }>;
+  /** For a cluster page: its pillar, linked with this exact anchor text near the top. */
+  pillar?: { name: string; url: string };
 }
 
 export interface ServiceDraft {
@@ -76,7 +80,7 @@ export const SERVICE_SYSTEM = `تو نویسندهٔ صفحه‌های خدما�
 خروجی دقیقاً با این قالب (هر برچسب در خط خودش):
 عنوان سئو: <حداکثر ۶۰ نویسه، با کلمهٔ اصلی در ابتدا>
 توضیح متا: <۱۲۰ تا ۱۵۵ نویسه، با کلمهٔ اصلی، اشاره به عیب‌یابی و دعوت به ثبت درخواست>
-معرفی: <۱ تا ۲ جمله: این صفحه کمک می‌کند علت مشکل را پیدا کنید و برای همان مشکل درخواست تعمیر ثبت کنید. با «این صفحه» شروع نکن.>
+معرفی: <۱ تا ۲ جمله خطاب به کاربر که با مشکل او شروع می‌شود، مثل «لیفتراک‌تان روشن نمی‌شود یا جکش بالا نمی‌رود؟ مشکل را انتخاب کنید، علت‌های رایج را ببینید و برای همان مشکل درخواست تعمیر ثبت کنید.» هرگز با «این صفحه» شروع نکن.>
 # <H1 با کلمهٔ اصلی>
 ## علامت: <برچسب کوتاه ۲ تا ۵ کلمه برای دکمه، مثل «روشن نمی‌شود»> | <تیتر کامل بخش با نام دستگاه، مثل «لیفتراک روشن نمی‌شود: علت‌ها و راه‌حل»>
 <یک جملهٔ خلاصه: بیشتر وقت‌ها علت چیست>
@@ -102,6 +106,14 @@ export function serviceMessages(input: ServiceInput, store = ''): Array<{ role: 
     input.onsite ? 'تعمیر در محل انجام می‌شود (برای دستگاه‌هایی که جابه‌جایی‌شان سخت است این را برجسته کن).' : '',
     input.notes?.trim() ? `نکته‌های صاحب سایت: ${input.notes.trim()}` : '',
   ].filter(Boolean).join('\n');
+  const cluster = [
+    input.clusters?.length
+      ? `این موضوع‌ها صفحهٔ جدا و کامل دارند. در بخش مربوط فقط ۲ تا ۳ جمله خلاصه بنویس (بخش علامت با جدول کوتاه ۲ ردیفی) و در آخر همان بخش یک خط «راهنمای کامل: [نام](آدرس)» بگذار؛ جزئیات را تکرار نکن:\n${input.clusters.map(c => `- [${c.name}](${c.url}) — ${c.covers}`).join('\n')}`
+      : '',
+    input.pillar
+      ? `این صفحه زیرمجموعهٔ «${input.pillar.name}» است. در پاراگراف اول بخش اول، عبارت «${input.pillar.name}» را به شکل [${input.pillar.name}](${input.pillar.url}) لینک بده. فقط دربارهٔ موضوع همین صفحه عمیق بنویس و موضوع‌های کلی صفحهٔ اصلی (برندها، عوامل هزینه به‌طور کلی) را کوتاه کن.`
+      : '',
+  ].filter(Boolean).join('\n');
   return [
     { role: 'system', content: SERVICE_SYSTEM },
     {
@@ -109,7 +121,7 @@ export function serviceMessages(input: ServiceInput, store = ''): Array<{ role: 
       content: `صفحهٔ خدمت «${input.service.trim()}» را بنویس، حدود ${target} کلمه. کلمهٔ اصلی: «${input.service.trim()}».
 این جست‌وجوهای واقعی گوگل را پوشش بده؛ هرکدام یا یک بخش ## / ### است یا یک سؤال متداول. جست‌وجوهای خرید قطعه را در بخش قطعه‌ها پوشش بده و جست‌وجوهای آموزشی را کوتاه:
 ${kw}
-${owner ? `\nاطلاعات صاحب سایت:\n${owner}\n` : ''}${store ? `\n${store}\n` : ''}`,
+${owner ? `\nاطلاعات صاحب سایت:\n${owner}\n` : ''}${cluster ? `\nساختار ستون و خوشه:\n${cluster}\n` : ''}${store ? `\n${store}\n` : ''}`,
     },
   ];
 }
@@ -180,6 +192,7 @@ export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'se
   const onsite = input.onsite ? null : all.match(ONSITE);
   checks.push(onsite ? { level: 'fail', name: 'قول تعمیر در محل', detail: onsite[0] } : { level: 'pass', name: 'قول تعمیر در محل' });
   checks.push(d.h1 && flat(d.h1).includes(flat(key)) ? { level: 'pass', name: 'کلمهٔ اصلی در H1' } : { level: 'fail', name: 'کلمهٔ اصلی در H1', detail: d.h1 || 'H1 ندارد' });
+  checks.push(/^\s*این\s+صفحه/.test(d.excerpt) ? { level: 'warn', name: 'شروع معرفی', detail: d.excerpt.slice(0, 30) } : { level: 'pass', name: 'شروع معرفی' });
   checks.push(d.seoTitle && d.seoTitle.length <= 65 && flat(d.seoTitle).includes(flat(key)) ? { level: 'pass', name: 'عنوان سئو' } : { level: 'warn', name: 'عنوان سئو', detail: d.seoTitle || 'ندارد' });
   checks.push(d.metaDescription.length >= 90 && d.metaDescription.length <= 170 ? { level: 'pass', name: 'توضیح متا' } : { level: 'warn', name: 'توضیح متا', detail: `${d.metaDescription.length} نویسه` });
   checks.push(d.faq.length >= 3 ? { level: 'pass', name: 'سؤالات متداول' } : { level: 'warn', name: 'سؤالات متداول', detail: `${d.faq.length} سؤال` });
@@ -210,6 +223,16 @@ export function addSymptomAnchors(html: string, symptoms: ServiceDraft['symptoms
   }
   if (open) out[out.length - 1] = `${out[out.length - 1].trimEnd()}\n<div class="cs-srv-cta" data-issue="${esc(open.label)}"></div>\n`;
   return out.join('');
+}
+
+/** A cluster page links back to its pillar; when the model did not, add one sentence after the first paragraph. */
+export function ensurePillarLink(html: string, pillar: { name: string; url: string }): string {
+  const href = (u: string) => u.replace(/\/$/, '');
+  const has = [...html.matchAll(/href="([^"]+)"/g)].some(m => { try { return href(decodeURI(m[1])) === href(decodeURI(pillar.url)); } catch { return href(m[1]) === href(pillar.url); } });
+  if (has) return html;
+  const line = `<p>این راهنما بخشی از <a href="${esc(pillar.url)}">${esc(pillar.name)}</a> در کاروان صنعت است.</p>`;
+  const i = html.indexOf('</p>');
+  return i >= 0 ? `${html.slice(0, i + 4)}\n${line}${html.slice(i + 4)}` : `${line}\n${html}`;
 }
 
 /** The REST body for `POST /wp-json/wp/v2/services` (always a draft). */
@@ -257,7 +280,9 @@ async function build(input: ServiceInput) {
   const qa = checkServiceDraft(draft, input);
   const targets = matchCategories(draft.bodyMd).filter(t => t.products > 0);
   const linked = linkHtml(markdownToSafeHtml(draft.bodyMd), targets, 5);
-  const payload = servicePayload(draft, addSymptomAnchors(linked.html, draft.symptoms), input, partIds);
+  let html = addSymptomAnchors(linked.html, draft.symptoms);
+  if (input.pillar) html = ensurePillarLink(html, input.pillar);
+  const payload = servicePayload(draft, html, input, partIds);
   return { draft, qa, payload, links: linked.linked.map(t => t.name), partCategories: parts.map(c => c.name) };
 }
 

@@ -44,6 +44,16 @@ function parseServiceInput(b: Record<string, unknown>): ServiceInput | string {
     slug: typeof b.slug === 'string' ? b.slug : undefined,
     parent: Number(b.parent) > 0 ? Number(b.parent) : undefined,
     id: Number(b.id) > 0 ? Number(b.id) : undefined,
+    clusters: Array.isArray(b.clusters)
+      ? b.clusters
+          .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object')
+          .map(c => ({ name: String(c.name ?? '').trim(), url: String(c.url ?? '').trim(), covers: String(c.covers ?? '').trim() }))
+          .filter(c => c.name && /^https?:\/\//.test(c.url))
+          .slice(0, 12)
+      : undefined,
+    pillar: b.pillar && typeof b.pillar === 'object' && typeof (b.pillar as { url?: unknown }).url === 'string' && /^https?:\/\//.test(String((b.pillar as { url?: unknown }).url))
+      ? { name: String((b.pillar as { name?: unknown }).name ?? '').trim(), url: String((b.pillar as { url?: unknown }).url) }
+      : undefined,
     words: Number(b.words) || undefined,
   };
 }

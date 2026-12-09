@@ -126,7 +126,7 @@ const WRITE_SYSTEM = `تو نویسندهٔ فنی بلاگ فروشگاه «ک�
 - پاراگراف‌ها کوتاه. بخش «نتیجه‌گیری» ننویس. بخشی را که موضوع ندارد (مثلاً سیم‌کشی برای قطعهٔ غیربرقی) ننویس.`;
 
 /** A new article for a topic with no post yet, around the real searches people make about it. Saved as a draft. */
-export async function write(topic: string, searches: string[], opts: { title?: string; words?: number } = {}) {
+export async function write(topic: string, searches: string[], opts: { title?: string; words?: number; cta?: { text: string; url: string } } = {}) {
   const name = topic.trim();
   if (!name) throw new Error('موضوع لازم است.');
   const cat = findCategory(name);
@@ -154,13 +154,14 @@ ${store ? `\n${store}\n` : ''}`,
     { model: DEFAULT_DRAFT_MODEL(), maxTokens: 12000, temperature: 0.4, stage: 'content-draft', useFallback: false },
     createExecutionContext(),
   );
-  return { ...(await saveDraft(md, [], 'new', name)), category: cat?.name ?? null };
+  return { ...(await saveDraft(md, [], 'new', name, opts.cta)), category: cat?.name ?? null };
 }
 
-async function saveDraft(md: string, sourceIds: number[], kind: 'consolidate' | 'strengthen' | 'new', topic?: string) {
+async function saveDraft(md: string, sourceIds: number[], kind: 'consolidate' | 'strengthen' | 'new', topic?: string, cta?: { text: string; url: string }) {
   const title = (md.match(/^#\s+(.+)$/m)?.[1] ?? 'پیش‌نویس').trim();
   const body = md.replace(/^#\s+.+$/m, '').trim();
-  const linked = linkPost(markdownToSafeHtml(body), title);
+  const ctaHtml = cta && /^https?:\/\//.test(cta.url) ? `\n<p class="cs-post-cta"><strong><a href="${cta.url.replace(/"/g, '&quot;')}">${cta.text.replace(/[<>&"]/g, '')}</a></strong></p>` : '';
+  const linked = linkPost(markdownToSafeHtml(body) + ctaHtml, title);
   const note = kind === 'new' ? `<!-- negaresh:draft kind=new topic=${(topic ?? '').replace(/--+/g, '-')} -->` : `<!-- negaresh:draft kind=${kind} sources=${sourceIds.join(',')} -->`;
   const label = kind === 'consolidate' ? 'ادغام' : kind === 'strengthen' ? 'تقویت' : 'مقالهٔ جدید';
   const r = await wpSend<{ id: number; link: string }>('/wp-json/wp/v2/posts', { title: `[پیش‌نویس ${label}] ${title}`, content: `${note}\n${linked.html}`, status: 'draft' });
