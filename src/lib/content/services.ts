@@ -79,7 +79,7 @@ export const SERVICE_SYSTEM = `تو نویسندهٔ صفحه‌های خدما�
 - در چک‌هایی که به کاربر می‌گویی فقط کارهای بی‌خطر بیاور (دیدن، بو کردن، شنیدن، سطح روغن و سوخت، باتری و کابل، کلید اضطراری). هر جا پای فشار هیدرولیک، برق اصلی، باز کردن قطعه یا بار معلق است، صریح بنویس که خودش دست نزند.
 خروجی دقیقاً با این قالب (هر برچسب در خط خودش):
 عنوان سئو: <حداکثر ۶۰ نویسه، به شکل «<کلمهٔ اصلی>: عیب‌یابی و هزینهٔ تقریبی» یا نزدیک به آن؛ کلمهٔ اصلی در ابتدا و واژهٔ «هزینه» حتماً در عنوان؛ عدد نه>
-توضیح متا: <۱۱۰ تا ۱۴۵ نویسه، با کلمهٔ اصلی، اشاره به عیب‌یابی و «هزینهٔ تقریبی هر کار» (بدون عدد؛ عدد را قالب صفحه اضافه می‌کند) و دعوت به ثبت درخواست>
+توضیح متا: <۹۰ تا ۱۲۰ نویسه (قالب صفحه حدود ۳۵ نویسهٔ «دستمزد از حدود …» به آخرش اضافه می‌کند)، با کلمهٔ اصلی، اشاره به عیب‌یابی و «هزینهٔ تقریبی هر کار» (بدون عدد؛ عدد را قالب صفحه اضافه می‌کند) و دعوت به ثبت درخواست>
 معرفی: <۱ تا ۲ جمله خطاب به کاربر که با مشکل او شروع می‌شود، مثل «لیفتراک‌تان روشن نمی‌شود یا جکش بالا نمی‌رود؟ مشکل را انتخاب کنید، علت‌های رایج را ببینید و برای همان مشکل درخواست تعمیر ثبت کنید.» هرگز با «این صفحه» شروع نکن.>
 # <H1 با کلمهٔ اصلی>
 ## علامت: <برچسب کوتاه ۲ تا ۵ کلمه برای دکمه، مثل «روشن نمی‌شود»> | <تیتر کامل بخش با نام دستگاه، مثل «لیفتراک روشن نمی‌شود: علت‌ها و راه‌حل»>
@@ -195,7 +195,7 @@ export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'se
   checks.push(/^\s*این\s+صفحه/.test(d.excerpt) ? { level: 'warn', name: 'شروع معرفی', detail: d.excerpt.slice(0, 30) } : { level: 'pass', name: 'شروع معرفی' });
   checks.push(d.seoTitle && d.seoTitle.length <= 65 && flat(d.seoTitle).includes(flat(key)) ? { level: 'pass', name: 'عنوان سئو' } : { level: 'warn', name: 'عنوان سئو', detail: d.seoTitle || 'ندارد' });
   checks.push(/هزینه/.test(d.seoTitle) ? { level: 'pass', name: 'هزینه در عنوان' } : { level: 'warn', name: 'هزینه در عنوان', detail: d.seoTitle || 'ندارد' });
-  checks.push(d.metaDescription.length >= 90 && d.metaDescription.length <= 170 ? { level: 'pass', name: 'توضیح متا' } : { level: 'warn', name: 'توضیح متا', detail: `${d.metaDescription.length} نویسه` });
+  checks.push(d.metaDescription.length >= 80 && d.metaDescription.length <= 125 ? { level: 'pass', name: 'توضیح متا' } : { level: 'warn', name: 'توضیح متا', detail: `${d.metaDescription.length} نویسه` });
   checks.push(d.faq.length >= 3 ? { level: 'pass', name: 'سؤالات متداول' } : { level: 'warn', name: 'سؤالات متداول', detail: `${d.faq.length} سؤال` });
   checks.push(words >= 500 ? { level: 'pass', name: 'طول متن' } : { level: 'warn', name: 'طول متن', detail: `${words} کلمه` });
   checks.push(d.symptoms.length >= 4 ? { level: 'pass', name: 'بخش‌های علامت' } : { level: d.symptoms.length ? 'warn' : 'fail', name: 'بخش‌های علامت', detail: `${d.symptoms.length} بخش` });
