@@ -164,3 +164,60 @@ test("service QA blocks soft on-site and warranty promises but not «در محل
   assert.equal(lvl("تعمیرکاران برای تعمیرات ضمانت ارائه می‌دهند.", "قول ضمانت"), "fail");
   assert.equal(checkServiceDraft({ ...d, bodyMd: `${d.bodyMd}\n\nکار ضمانت دارد.` }, { ...svc, notes: "ضمانت سه‌ماهه" }).checks.find(c => c.name === "قول ضمانت").level, "pass");
 });
+
+const FAB_RAW = `عنوان سئو: برش لیزر: سفارش آنلاین و هزینهٔ تقریبی
+توضیح متا: سفارش برش لیزر فلزات با کارگاه‌های همکار کاروان صنعت؛ نقشه را بفرستید و هزینهٔ تقریبی را ببینید.
+معرفی: نقشه یا نمونهٔ قطعه‌تان را بفرستید تا کارگاه‌های همکار کاروان صنعت قیمت و زمان ساخت را اعلام کنند.
+# برش لیزر
+## کاربردها
+قطعه‌های ورقی، بدنهٔ تابلو برق و براکت‌ها با برش لیزر ساخته می‌شوند. سفارش‌های ۵ هزار قطعه هم انجام می‌شود.
+## جنس‌ها و ضخامت‌ها
+آهن معمولاً تا حدود ۲۰ میلی‌متر برش می‌خورد.
+## عوامل مؤثر بر هزینه
+طول برش، ضخامت و تعداد سوراخ‌ها.
+## سؤالات متداول
+### چه فایلی بفرستم؟
+فایل DXF با مقیاس یک‌به‌یک مناسب است.
+### ورق را خودم بیاورم؟
+بله، یا کارگاه همکار ورق را تهیه می‌کند.
+### زمان آماده شدن چقدر است؟
+معمولاً چند روز کاری، بسته به حجم سفارش.
+`;
+
+test("fabrication: no symptom sections needed; «۵ هزار قطعه» is not a price; payload carries kind, capabilities and a default form", () => {
+  const d = parseServiceDraft(FAB_RAW);
+  const input = { kind: "fabrication", service: "برش لیزر", keywords: [{ q: "برش لیزر" }], capabilities: [{ label: "آهن", value: "تا حدود ۲۰ میلی‌متر" }] };
+  const qa = checkServiceDraft(d, input);
+  assert.equal(qa.level === "fail", false, JSON.stringify(qa.checks.filter(c => c.level === "fail")));
+  assert.ok(!qa.checks.some(c => c.name === "بخش‌های علامت"));
+  const p = servicePayload(d, "<h2>x</h2>", input, []);
+  assert.equal(p.meta.cs_srv_kind, "fabrication");
+  assert.deepEqual(JSON.parse(p.meta.cs_srv_capabilities), input.capabilities);
+  assert.equal(JSON.parse(p.meta.cs_srv_form)[0].type, "file");
+  assert.match(p.content, /kind=fabrication/);
+});
+
+test("fabrication/rental QA: prices, «شبانه‌روزی», «فوری» and «ناوگان ما» fail; «فوری» is allowed when the owner wrote it", () => {
+  const base = parseServiceDraft(FAB_RAW);
+  const fab = { kind: "fabrication", service: "برش لیزر", keywords: [{ q: "برش لیزر" }] };
+  const bad = (txt, inp = fab) => checkServiceDraft({ ...base, bodyMd: base.bodyMd + "\n" + txt }, inp).level === "fail";
+  assert.ok(bad("هر متر حدود ۲ میلیون است."));
+  assert.ok(bad("قیمت از ۵۰۰ هزار تومان."));
+  assert.ok(bad("خدمات شبانه‌روزی داریم."));
+  assert.ok(bad("ارسال فوری به سراسر کشور."));
+  const rent = { kind: "rental", service: "برش لیزر", keywords: [{ q: "x" }] };
+  assert.ok(bad("ناوگان ما بزرگ است.", rent));
+  assert.equal(bad("تحویل دستگاه در محل پروژه انجام می‌شود.", rent), false);
+  assert.equal(bad("ارسال فوری ممکن است.", { ...fab, notes: "ارسال فوری داریم" }), false);
+});
+
+test("city page: the city must be in the H1; the prompt carries capabilities, fleet and terms", () => {
+  const d = parseServiceDraft(FAB_RAW);
+  const qa = checkServiceDraft(d, { kind: "rental", service: "برش لیزر", keywords: [{ q: "x" }], city: "تهران" });
+  assert.ok(qa.checks.some(c => c.name === "شهر در H1" && c.level === "fail"));
+  const m = serviceMessages({ kind: "rental", service: "اجاره جرثقیل", keywords: [{ q: "اجاره جرثقیل" }], fleet: [{ model: "جرثقیل کفی", capacity: "۱۰ تن" }], terms: ["هزینهٔ حمل جدا"], city: "تهران" });
+  assert.match(m[0].content, /اجاره/);
+  assert.match(m[1].content, /جرثقیل کفی \(۱۰ تن\)/);
+  assert.match(m[1].content, /هزینهٔ حمل جدا/);
+  assert.match(m[1].content, /صفحهٔ شهری «تهران»/);
+});

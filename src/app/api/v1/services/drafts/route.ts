@@ -1,18 +1,24 @@
 /**
  * GET  /api/v1/services/drafts?id=<post id> — one service page as the store holds it (read-only).
- * POST /api/v1/services/drafts { action: "preview" | "draft", service, keywords, partCategories?, cities?, onsite?,
- *   reviewer?, prices?, notes?, slug?, parent?, words?, id? }   (id = rewrite that existing draft)
+ * POST /api/v1/services/drafts { action: "preview" | "draft", kind?: "repair" | "fabrication" | "rental", service, keywords,
+ *   partCategories?, cities?, onsite?, reviewer?, prices?, notes?, slug?, parent?, words?, id?, clusters?, pillar?,
+ *   capabilities?: [{label, value}], fleet?: [{model, capacity?, note?}], terms?: string[], formFields?, city? }
+ *   (id = rewrite that existing draft)
  * - preview: the service page (text, FAQ, meta, REST payload, QA) without writing anything.
  * - draft:   the same page saved as a DRAFT `cs_service` in the store (refused when QA fails). Nothing is published.
  */
 import { requireApiKey } from '@/lib/api/auth';
-import { draft, inspect, preview, type ServiceInput } from '@/lib/content/services';
+import { draft, inspect, preview, type ServiceFormField, type ServiceInput } from '@/lib/content/services';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 600;
 
 const fail = (status: number, code: string, message: string) => Response.json({ ok: false, error: { code, message } }, { status });
+
+const objs = (v: unknown, max: number) => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object').slice(0, max) : []);
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim());
+const FIELD_TYPES = new Set(['text', 'number', 'select', 'date', 'file']);
 
 const list = (v: unknown, max: number) => (Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean).slice(0, max) : []);
 
@@ -55,6 +61,15 @@ function parseServiceInput(b: Record<string, unknown>): ServiceInput | string {
       ? { name: String((b.pillar as { name?: unknown }).name ?? '').trim(), url: String((b.pillar as { url?: unknown }).url) }
       : undefined,
     words: Number(b.words) || undefined,
+    kind: b.kind === 'fabrication' || b.kind === 'rental' ? b.kind : 'repair',
+    capabilities: objs(b.capabilities, 20).map(c => ({ label: str(c.label), value: str(c.value) })).filter(c => c.label && c.value),
+    fleet: objs(b.fleet, 30).map(f => ({ model: str(f.model), capacity: str(f.capacity) || undefined, note: str(f.note) || undefined })).filter(f => f.model),
+    terms: list(b.terms, 15),
+    formFields: objs(b.formFields, 12)
+      .map(f => ({ id: str(f.id).replace(/[^a-z0-9_]/gi, ''), label: str(f.label), type: (FIELD_TYPES.has(str(f.type)) ? str(f.type) : 'text') as ServiceFormField['type'], options: list(f.options, 20), required: f.required === true }))
+      .filter(f => f.id && f.label)
+      .map(f => (f.options.length ? f : { ...f, options: undefined })),
+    city: str(b.city) || undefined,
   };
 }
 

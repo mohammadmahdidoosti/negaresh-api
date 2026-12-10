@@ -29,7 +29,24 @@ export interface ServicePrice {
   note?: string;
 }
 
+export type ServiceKind = 'repair' | 'fabrication' | 'rental';
+
+export interface ServiceFact {
+  label: string;
+  value: string;
+}
+
+export interface ServiceFormField {
+  id: string;
+  label: string;
+  type: 'text' | 'number' | 'select' | 'date' | 'file';
+  options?: string[];
+  required?: boolean;
+}
+
 export interface ServiceInput {
+  /** Page type: repair (symptom-first, /repair/), fabrication (order a part, /services/) or rental (/rent/). */
+  kind?: ServiceKind;
   /** Main keyword and H1 basis, e.g. «تعمیر لیفتراک». */
   service: string;
   /** The cluster's searches (from the keyword sheet), most searched first. */
@@ -52,6 +69,16 @@ export interface ServiceInput {
   clusters?: Array<{ name: string; url: string; covers: string }>;
   /** For a cluster page: its pillar, linked with this exact anchor text near the top. */
   pillar?: { name: string; url: string };
+  /** Fabrication: what partner workshops typically handle (materials, thickness, bed size, tolerance, lead time…). */
+  capabilities?: ServiceFact[];
+  /** Rental: machines and capacities partners typically rent out. */
+  fleet?: Array<{ model: string; capacity?: string; note?: string }>;
+  /** Rental (or fabrication): usual terms — operator, transport, deposit, minimum time … */
+  terms?: string[];
+  /** Extra request-form fields for this page; the template adds name, mobile, city and description itself. */
+  formFields?: ServiceFormField[];
+  /** City page: the city this page is about (must be one of the parent's cities). */
+  city?: string;
 }
 
 export interface ServiceDraft {
@@ -95,6 +122,62 @@ export const SERVICE_SYSTEM = `تو نویسندهٔ صفحه‌های خدما�
 <پاسخ ۲ تا ۳ جمله>
 (۴ تا ۷ سؤال؛ بخش «نتیجه‌گیری» و «چطور درخواست ثبت کنم» ننویس، دکمه‌ها را قالب صفحه می‌گذارد.)`;
 
+const COMMON_RULES = `- هرگز ننویس «کارگاه ما»، «تعمیرگاه ما»، «ناوگان ما»، «نمایندگی رسمی» یا «نمایندگی مجاز». بنویس «کارگاه‌های همکار کاروان صنعت» یا «همکاران کاروان صنعت».
+- هیچ مبلغ، تومان، ریال، دستمزد، نرخ یا درصد تخفیف ننویس. فقط عواملی را که روی هزینه اثر دارند توضیح بده (عدد را قالب صفحه نشان می‌دهد).
+- آدرس، شمارهٔ تلفن و ساعت کاری ننویس.
+- «شبانه‌روزی»، «۲۴ ساعته»، «فوری»، «اکسپرس»، «ارسال فوری» و «تحویل همان روز» ننویس مگر در «اطلاعات صاحب سایت» آمده باشد. زمان را فقط از «اطلاعات صاحب سایت» و با «معمولاً» بیاور.
+- از ضمانت یا گارانتی حرف نزن مگر در «اطلاعات صاحب سایت» آمده باشد؛ اگر لازم شد بگو شرایط را همکار پیش از شروع کار اعلام می‌کند.
+- «بهترین»، «ارزان‌ترین»، «تضمینی» و ادعای مطلق ممنوع. نظر یا امتیاز مشتری نساز.
+- عددهای فنی (ضخامت، ابعاد، دقت، تناژ، کاوا) را فقط از «اطلاعات صاحب سایت» بیاور و با «معمولاً» یا «بسته به کارگاه» بنویس؛ عدد فنی از خودت نساز.
+- فقط دانش فنی جاافتاده و مطمئن؛ هر جا مطمئن نیستی کلی بنویس.`;
+
+export const FABRICATION_SYSTEM = `تو نویسندهٔ صفحه‌های «سفارش ساخت» کاروان صنعت هستی و فارسی روان و دقیق با نیم‌فاصلهٔ درست می‌نویسی.
+کاروان صنعت فروشگاه تجهیزات صنعتی است؛ سفارش ساخت (برش، ماشین‌کاری، ریخته‌گری، تزریق، قالب‌سازی، سوله و…) را می‌گیرد و با کارگاه‌ها و پیمانکاران همکار هماهنگ و پیگیری می‌کند. کاروان صنعت خودش کارگاه نیست.
+قواعد سخت:
+${COMMON_RULES}
+- «در محل» (کار در محل مشتری) را قول نده مگر در «اطلاعات صاحب سایت» آمده باشد.
+مخاطب سفارش‌دهندهٔ صنعتی است: می‌خواهد بداند کار او شدنی است، چه چیزی باید بفرستد و قیمت به چه بستگی دارد. نکته‌های کاربردی بده، نه کلی‌گویی.
+خروجی دقیقاً با این قالب (هر برچسب در خط خودش):
+عنوان سئو: <حداکثر ۶۰ نویسه؛ کلمهٔ اصلی در ابتدا و «هزینه» یا «قیمت» در عنوان؛ مثل «<کلمهٔ اصلی>: سفارش آنلاین و هزینهٔ تقریبی»؛ عدد نه>
+توضیح متا: <۹۰ تا ۱۲۰ نویسه با کلمهٔ اصلی، «ارسال نقشه» و «هزینهٔ تقریبی» و دعوت به ثبت سفارش؛ بدون عدد>
+معرفی: <۱ تا ۲ جمله خطاب به کاربر، مثل «نقشه یا نمونهٔ قطعه‌تان را بفرستید تا کارگاه‌های همکار کاروان صنعت قیمت و زمان ساخت را اعلام کنند.» هرگز با «این صفحه» شروع نکن.>
+# <H1 با کلمهٔ اصلی>
+## <کاربردها: چه قطعه‌ها و کارهایی با این روش ساخته می‌شود>
+## <جنس‌ها، ابعاد و توانایی‌های رایج — از اطلاعات صاحب سایت، با «معمولاً»>
+## <روش‌ها و انواع (اگر جست‌وجو شده)، و مقایسهٔ کوتاه با روش‌های جایگزین>
+## <چه فایل یا اطلاعاتی بفرستید: قالب فایل، مقیاس، جنس، ضخامت، تعداد، تلورانس>
+## <عوامل مؤثر بر هزینه (بدون عدد) و نکته‌های طراحی برای ارزان‌تر شدن>
+## <مراحل سفارش و زمان آماده شدن، کلی و با «معمولاً»>
+(بخش‌های ## را با جست‌وجوهای داده‌شده تطبیق بده؛ هر جست‌وجو یا یک بخش ## / ### است یا یک سؤال متداول. هر بخش ۱۰۰ تا ۲۵۰ کلمه.)
+## سؤالات متداول
+### <سؤال>
+<پاسخ ۲ تا ۳ جمله>
+(۴ تا ۷ سؤال؛ بخش «نتیجه‌گیری» و «چطور سفارش بدهم» ننویس، فرم را قالب صفحه می‌گذارد.)`;
+
+export const RENTAL_SYSTEM = `تو نویسندهٔ صفحه‌های «اجاره» کاروان صنعت هستی و فارسی روان و دقیق با نیم‌فاصلهٔ درست می‌نویسی.
+کاروان صنعت فروشگاه تجهیزات صنعتی است؛ درخواست اجارهٔ ماشین‌آلات و ابزار را می‌گیرد و با همکاران اجاره‌دهنده هماهنگ و پیگیری می‌کند. کاروان صنعت خودش ناوگان اجاره ندارد.
+قواعد سخت:
+${COMMON_RULES}
+مخاطب پیمانکار، کارفرمای پروژه یا مدیر کارخانه است: می‌خواهد بداند چه دستگاه و ظرفیتی لازم دارد، شرایط اجاره معمولاً چیست و هزینه به چه بستگی دارد.
+- نکته‌های ایمنی و آماده‌سازی محل کار را دقیق و کاربردی بنویس (زمین، فضای مانور، برق، مجوز).
+خروجی دقیقاً با این قالب (هر برچسب در خط خودش):
+عنوان سئو: <حداکثر ۶۰ نویسه؛ کلمهٔ اصلی در ابتدا و «هزینه» یا «قیمت» در عنوان؛ مثل «<کلمهٔ اصلی>: انواع، شرایط و هزینهٔ تقریبی»؛ عدد نه>
+توضیح متا: <۹۰ تا ۱۲۰ نویسه با کلمهٔ اصلی، ظرفیت‌ها یا انواع، «هزینهٔ تقریبی» و دعوت به ثبت درخواست اجاره؛ بدون عدد>
+معرفی: <۱ تا ۲ جمله خطاب به کاربر که با نیاز او شروع می‌شود. هرگز با «این صفحه» شروع نکن.>
+# <H1 با کلمهٔ اصلی>
+## <انواع و ظرفیت‌ها — از اطلاعات صاحب سایت>
+## <کدام دستگاه و ظرفیت برای کار شما مناسب است (راهنمای انتخاب)>
+## <شرایط رایج اجاره: اپراتور، حمل، حداقل زمان، مدارک — از اطلاعات صاحب سایت، با «معمولاً»>
+## <عوامل مؤثر بر هزینهٔ اجاره (بدون عدد)>
+## <آماده‌سازی محل و نکته‌های ایمنی>
+(بخش‌ها را با جست‌وجوهای داده‌شده تطبیق بده؛ هر جست‌وجو یا یک بخش ## / ### است یا یک سؤال متداول. هر بخش ۱۰۰ تا ۲۵۰ کلمه.)
+## سؤالات متداول
+### <سؤال>
+<پاسخ ۲ تا ۳ جمله>
+(۴ تا ۷ سؤال؛ بخش «نتیجه‌گیری» و «چطور درخواست بدهم» ننویس، فرم را قالب صفحه می‌گذارد.)`;
+
+const systemFor = (kind: ServiceKind = 'repair') => (kind === 'fabrication' ? FABRICATION_SYSTEM : kind === 'rental' ? RENTAL_SYSTEM : SERVICE_SYSTEM);
+
 export function serviceMessages(input: ServiceInput, store = ''): Array<{ role: 'system' | 'user'; content: string }> {
   const kw = input.keywords
     .filter(k => k.q.trim())
@@ -102,9 +185,14 @@ export function serviceMessages(input: ServiceInput, store = ''): Array<{ role: 
     .map(k => `- ${k.q}${k.volume ? ` (${k.volume} در ماه)` : ''}${k.intent ? ` — ${k.intent}` : ''}`)
     .join('\n');
   const target = Math.min(2200, Math.max(700, input.words ?? 1300));
+  const kind = input.kind ?? 'repair';
   const owner = [
+    input.city ? `این صفحهٔ شهری «${input.city}» است: «${input.city}» را در H1 و یک بار در معرفی بیاور و یک بخش کوتاه دربارهٔ پوشش در ${input.city} (بدون آدرس و نام محله) بنویس.` : '',
+    input.capabilities?.length ? `توانایی‌های رایج کارگاه‌های همکار (عددها را فقط از اینجا و با «معمولاً» بیاور):\n${input.capabilities.map(c => `- ${c.label}: ${c.value}`).join('\n')}` : '',
+    input.fleet?.length ? `دستگاه‌ها و ظرفیت‌های رایج همکاران:\n${input.fleet.map(f => `- ${f.model}${f.capacity ? ` (${f.capacity})` : ''}${f.note ? ` — ${f.note}` : ''}`).join('\n')}` : '',
+    input.terms?.length ? `شرایط رایج (با «معمولاً» و «بسته به همکار»):\n${input.terms.map(t => `- ${t}`).join('\n')}` : '',
     input.cities?.length ? `شهرهای تحت پوشش: ${input.cities.join('، ')}` : '',
-    input.onsite ? 'تعمیر در محل انجام می‌شود (برای دستگاه‌هایی که جابه‌جایی‌شان سخت است این را برجسته کن).' : '',
+    input.onsite && kind === 'repair' ? 'تعمیر در محل انجام می‌شود (برای دستگاه‌هایی که جابه‌جایی‌شان سخت است این را برجسته کن).' : '',
     input.notes?.trim() ? `نکته‌های صاحب سایت: ${input.notes.trim()}` : '',
   ].filter(Boolean).join('\n');
   const cluster = [
@@ -116,11 +204,11 @@ export function serviceMessages(input: ServiceInput, store = ''): Array<{ role: 
       : '',
   ].filter(Boolean).join('\n');
   return [
-    { role: 'system', content: SERVICE_SYSTEM },
+    { role: 'system', content: systemFor(kind) },
     {
       role: 'user',
-      content: `صفحهٔ خدمت «${input.service.trim()}» را بنویس، حدود ${target} کلمه. کلمهٔ اصلی: «${input.service.trim()}».
-این جست‌وجوهای واقعی گوگل را پوشش بده؛ هرکدام یا یک بخش ## / ### است یا یک سؤال متداول. جست‌وجوهای خرید قطعه را در بخش قطعه‌ها پوشش بده و جست‌وجوهای آموزشی را کوتاه:
+      content: `صفحهٔ ${kind === 'fabrication' ? 'سفارش ساخت' : kind === 'rental' ? 'اجاره' : 'خدمت'} «${input.service.trim()}» را بنویس، حدود ${target} کلمه. کلمهٔ اصلی: «${input.service.trim()}».
+این جست‌وجوهای واقعی گوگل را پوشش بده؛ هرکدام یا یک بخش ## / ### است یا یک سؤال متداول. ${kind === 'repair' ? 'جست‌وجوهای خرید قطعه را در بخش قطعه‌ها پوشش بده و جست‌وجوهای آموزشی را کوتاه' : 'جست‌وجوهای قیمت را در بخش «عوامل مؤثر بر هزینه» (بدون عدد) و جست‌وجوهای آموزشی را کوتاه پوشش بده'}:
 ${kw}
 ${owner ? `\nاطلاعات صاحب سایت:\n${owner}\n` : ''}${cluster ? `\nساختار ستون و خوشه:\n${cluster}\n` : ''}${store ? `\n${store}\n` : ''}`,
     },
@@ -176,32 +264,45 @@ const CLAIMS = /(کارگاه|تعمیرگاه|تکنسین(?:‌|\s)?های|ت�
 const MONEY = /((?<![\p{L}\u200c])(?:تومان|ریال)(?![\p{L}])|[0-9۰-۹][0-9۰-۹,٬.]*\s*(هزار|میلیون)|٪\s*تخفیف|درصد\s*تخفیف)/u;
 const ONSITE = /(تعمیر|سرویس|عیب‌یابی|عیب یابی)\s+(در|به)\s+محل|در\s+محل(?![\u200c\p{L}])(?!\s+امن)|اعزام|به\s+محل\s+(شما|کار|مشتری)|سریع(‌|\s)?ترین\s+زمان|همان\s+روز/u;
 const ADDRESS = /(خیابان|کوچه|پلاک|بلوار)\s+[^\s]+|۰۲۱|021|09[0-9]{2}|۰۹[۰-۹]{2}/u;
+/** Fabrication/rental text may say «۵ هزار قطعه»; only currency words and «… میلیون/میلیارد» amounts count as a price. */
+const MONEY_ORDER = /((?<![\p{L}\u200c])(?:تومان|ریال)(?![\p{L}])|[0-9۰-۹][0-9۰-۹,٬.]*\s*(میلیون|میلیارد)(?!\s*(قطعه|عدد|بار|نفر))|٪\s*تخفیف|درصد\s*تخفیف)/u;
+/** Speed/availability promises the partners may not keep. */
+const FAST = /شبانه(?:‌|\s)?روزی|۲۴\s*ساعته|24\s*ساعته|(?<![\p{L}\u200c])فوری(?![\p{L}])|اکسپرس|همان\s+روز|سریع(?:‌|\s)?ترین\s+زمان/u;
+const OWN_FLEET = /(ناوگان|دستگاه(?:‌|\s)?های|کارگاه(?:‌|\s)?های|پیمانکاران)\s+ما(?![\p{L}])/u;
 
 /** Guard rails for a service draft; a `fail` blocks saving. */
-export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'service' | 'notes' | 'onsite'>): { level: ServiceCheck['level']; checks: ServiceCheck[]; words: number } {
+export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'service' | 'notes' | 'onsite'> & Partial<Pick<ServiceInput, 'kind' | 'city'>>): { level: ServiceCheck['level']; checks: ServiceCheck[]; words: number } {
+  const kind = input.kind ?? 'repair';
   const all = [d.h1, d.seoTitle, d.metaDescription, d.excerpt, d.bodyMd, ...d.faq.flatMap(f => [f.q, f.a])].join('\n');
   const words = d.bodyMd.split(/\s+/).filter(Boolean).length;
   const key = input.service.trim().replace(/\s+/g, ' ');
   const flat = (s: string) => s.replace(/[\s‌]+/g, ' ');
   const checks: ServiceCheck[] = [];
-  const claim = all.match(CLAIMS);
+  const claim = all.match(CLAIMS) ?? (kind === 'repair' ? null : all.match(OWN_FLEET));
   checks.push(claim ? { level: 'fail', name: 'ادعای نادرست', detail: claim[0] } : { level: 'pass', name: 'ادعای نادرست' });
-  const money = all.match(MONEY);
+  const money = all.match(kind === 'repair' ? MONEY : MONEY_ORDER);
   checks.push(money ? { level: 'fail', name: 'عدد قیمت در متن', detail: money[0] } : { level: 'pass', name: 'عدد قیمت در متن' });
   const addr = input.notes ? null : all.match(ADDRESS);
   checks.push(addr ? { level: 'fail', name: 'آدرس یا تلفن', detail: addr[0] } : { level: 'pass', name: 'آدرس یا تلفن' });
-  const onsite = input.onsite ? null : all.match(ONSITE);
+  const onsite = input.onsite || kind === 'rental' ? null : all.match(ONSITE);
   const warranty = /ضمانت|گارانتی/.test(input.notes ?? '') ? null : all.match(/ضمانت|گارانتی/u);
   checks.push(warranty ? { level: 'fail', name: 'قول ضمانت', detail: warranty[0] } : { level: 'pass', name: 'قول ضمانت' });
   checks.push(onsite ? { level: 'fail', name: 'قول تعمیر در محل', detail: onsite[0] } : { level: 'pass', name: 'قول تعمیر در محل' });
+  if (kind !== 'repair') {
+    const notes = input.notes ?? '';
+    const fast = all.match(FAST);
+    const allowed = fast && notes.replace(/[\s‌]+/g, ' ').includes(fast[0].replace(/[\s‌]+/g, ' '));
+    checks.push(fast && !allowed ? { level: 'fail', name: 'قول سرعت یا شبانه‌روزی', detail: fast[0] } : { level: 'pass', name: 'قول سرعت یا شبانه‌روزی' });
+    if (input.city) checks.push(flat(d.h1).includes(flat(input.city)) ? { level: 'pass', name: 'شهر در H1' } : { level: 'fail', name: 'شهر در H1', detail: d.h1 });
+  }
   checks.push(d.h1 && flat(d.h1).includes(flat(key)) ? { level: 'pass', name: 'کلمهٔ اصلی در H1' } : { level: 'fail', name: 'کلمهٔ اصلی در H1', detail: d.h1 || 'H1 ندارد' });
   checks.push(/^\s*این\s+صفحه/.test(d.excerpt) ? { level: 'warn', name: 'شروع معرفی', detail: d.excerpt.slice(0, 30) } : { level: 'pass', name: 'شروع معرفی' });
   checks.push(d.seoTitle && d.seoTitle.length <= 65 && flat(d.seoTitle).includes(flat(key)) ? { level: 'pass', name: 'عنوان سئو' } : { level: 'warn', name: 'عنوان سئو', detail: d.seoTitle || 'ندارد' });
-  checks.push(/هزینه/.test(d.seoTitle) ? { level: 'pass', name: 'هزینه در عنوان' } : { level: 'warn', name: 'هزینه در عنوان', detail: d.seoTitle || 'ندارد' });
+  checks.push((kind === 'repair' ? /هزینه/ : /هزینه|قیمت/).test(d.seoTitle) ? { level: 'pass', name: 'هزینه در عنوان' } : { level: 'warn', name: 'هزینه در عنوان', detail: d.seoTitle || 'ندارد' });
   checks.push(d.metaDescription.length >= 80 && d.metaDescription.length <= 125 ? { level: 'pass', name: 'توضیح متا' } : { level: 'warn', name: 'توضیح متا', detail: `${d.metaDescription.length} نویسه` });
   checks.push(d.faq.length >= 3 ? { level: 'pass', name: 'سؤالات متداول' } : { level: 'warn', name: 'سؤالات متداول', detail: `${d.faq.length} سؤال` });
   checks.push(words >= 500 ? { level: 'pass', name: 'طول متن' } : { level: 'warn', name: 'طول متن', detail: `${words} کلمه` });
-  checks.push(d.symptoms.length >= 4 ? { level: 'pass', name: 'بخش‌های علامت' } : { level: d.symptoms.length ? 'warn' : 'fail', name: 'بخش‌های علامت', detail: `${d.symptoms.length} بخش` });
+  if (kind === 'repair') checks.push(d.symptoms.length >= 4 ? { level: 'pass', name: 'بخش‌های علامت' } : { level: d.symptoms.length ? 'warn' : 'fail', name: 'بخش‌های علامت', detail: `${d.symptoms.length} بخش` });
   checks.push(/^##\s+/m.test(d.bodyMd) ? { level: 'pass', name: 'تیترهای H2' } : { level: 'fail', name: 'تیترهای H2' });
   const level = checks.some(c => c.level === 'fail') ? 'fail' : checks.some(c => c.level === 'warn') ? 'warn' : 'pass';
   return { level, checks, words };
@@ -246,6 +347,22 @@ export function ensurePillarLink(html: string, pillar: { name: string; url: stri
   return i >= 0 ? `${html.slice(0, i + 4)}\n${line}${html.slice(i + 4)}` : `${line}\n${html}`;
 }
 
+/** Request-form fields the template shows when a page sends none (name, mobile, city and description are always there). */
+export const DEFAULT_FORM: Record<'fabrication' | 'rental', ServiceFormField[]> = {
+  fabrication: [
+    { id: 'file', label: 'فایل نقشه یا عکس نمونه', type: 'file' },
+    { id: 'material', label: 'جنس', type: 'text' },
+    { id: 'qty', label: 'تعداد', type: 'number', required: true },
+    { id: 'deadline', label: 'موعد تحویل', type: 'date' },
+  ],
+  rental: [
+    { id: 'model', label: 'دستگاه و ظرفیت', type: 'text', required: true },
+    { id: 'start', label: 'تاریخ شروع', type: 'date', required: true },
+    { id: 'duration', label: 'مدت اجاره', type: 'text' },
+    { id: 'operator', label: 'با اپراتور؟', type: 'select', options: ['بله', 'نه', 'فرقی ندارد'] },
+  ],
+};
+
 /** The REST body for `POST /wp-json/wp/v2/services` (always a draft). */
 export function servicePayload(d: ServiceDraft, html: string, input: ServiceInput, partIds: number[], today = new Date().toISOString().slice(0, 10)) {
   const prices = (input.prices ?? []).filter(p => p.job?.trim() && p.range?.trim());
@@ -253,7 +370,7 @@ export function servicePayload(d: ServiceDraft, html: string, input: ServiceInpu
     title: d.h1,
     slug: input.slug?.trim() || slugify(input.service),
     status: 'draft' as const,
-    content: `<!-- negaresh:service service=${slugify(input.service)} -->\n${html}`,
+    content: `<!-- negaresh:service kind=${input.kind ?? 'repair'} service=${slugify(input.service)} -->\n${html}`,
     excerpt: d.excerpt,
     ...(input.parent ? { parent: input.parent } : {}),
     meta: {
@@ -266,6 +383,16 @@ export function servicePayload(d: ServiceDraft, html: string, input: ServiceInpu
       cs_srv_onsite: !!input.onsite,
       cs_srv_reviewer: input.reviewer?.trim() ?? '',
       cs_srv_symptoms: JSON.stringify(d.symptoms.map(x => ({ id: x.id, label: x.label }))),
+      cs_srv_kind: input.kind ?? 'repair',
+      ...(input.kind && input.kind !== 'repair'
+        ? {
+            cs_srv_capabilities: JSON.stringify((input.capabilities ?? []).filter(c => c.label?.trim() && c.value?.trim())),
+            cs_srv_fleet: JSON.stringify((input.fleet ?? []).filter(f => f.model?.trim())),
+            cs_srv_terms: JSON.stringify((input.terms ?? []).filter(t => t?.trim())),
+            cs_srv_form: JSON.stringify(input.formFields?.length ? input.formFields : DEFAULT_FORM[input.kind]),
+            cs_srv_city: input.city?.trim() ?? '',
+          }
+        : {}),
     },
   };
 }
