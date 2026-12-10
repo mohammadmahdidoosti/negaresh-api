@@ -12,3 +12,11 @@ test('error code: cleans a row and keeps reviewed_at only when it is a Gregorian
   assert.ok(cleanErrorCode({ device: 'Boiler', brand: 'butane', code: 'E01', title: 'x' }).error);
   assert.equal(cleanErrorCode({ device: 'boiler', brand: 'butane', code: 'چراغ قرمز ثابت', title: 'x', anchor: 'led-red' }).item.anchor, 'led-red');
 });
+
+test('error code: hyphenated brand slug, popular and article pass through', () => {
+  const r = cleanErrorCode({ device: 'boiler', brand: 'iran-radiator', code: 'E1', title: 'افت فشار', popular: '12', article: 744001 });
+  assert.equal(r.item.brand, 'iran-radiator');
+  assert.equal(r.item.popular, 12);
+  assert.equal(r.item.article, 744001);
+  assert.equal(r.item.meaning, 'افت فشار');
+});

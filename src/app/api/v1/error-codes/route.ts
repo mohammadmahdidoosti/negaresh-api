@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   if (denied) return denied;
   const body = (await request.json().catch(() => ({}))) as { items?: unknown };
   const raw = Array.isArray(body.items) ? body.items : [];
-  if (!raw.length || raw.length > 300) return fail(400, 'bad_items', 'items باید ۱ تا ۳۰۰ ردیف باشد');
+  if (!raw.length || raw.length > 500) return fail(400, 'bad_items', 'items باید ۱ تا ۵۰۰ ردیف باشد');
   const items: ErrorCodeItem[] = [];
   const errors: string[] = [];
   for (const x of raw) {
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     if (c.item) items.push(c.item); else errors.push(c.error!);
   }
   if (errors.length) return fail(400, 'invalid', errors.slice(0, 10).join(' | '));
-  const r = await wpSend<unknown>('/wp-json/cs/v1/error-codes', { items });
+  const r = await wpSend<unknown>('/wp-json/cs/v1/error-codes', items);
   if (r.status >= 300 || !r.data) return fail(502, 'store_error', r.error ?? `store ${r.status}`);
   return Response.json({ ok: true, sent: items.length, reviewed: items.filter(i => i.reviewed_at).length, store: r.data });
 }
