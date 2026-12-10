@@ -229,3 +229,12 @@ test("«پلاک» as a name plate is not an address; «پلاک ۱۲» is", () 
   assert.notEqual(lvl("برای ساخت پلاک و تگ‌های صنعتی کاربرد دارد."), "fail");
   assert.equal(lvl("دفتر در پلاک ۱۲ است."), "fail");
 });
+
+test("rental: a security deposit («چک یا ضمانت‌نامه») is not a warranty promise; «ضمانت تعمیر» still fails", () => {
+  const base = parseServiceDraft(FAB_RAW);
+  const rent = { kind: "rental", service: "برش لیزر", keywords: [{ q: "x" }] };
+  const lvl = txt => checkServiceDraft({ ...base, bodyMd: base.bodyMd + "\n" + txt }, rent).level;
+  assert.notEqual(lvl("معمولاً مدارک و چک یا ضمانت‌نامه لازم است."), "fail");
+  assert.notEqual(lvl("یک چک ضمانت می‌گیرند."), "fail");
+  assert.equal(lvl("دستگاه‌ها ضمانت سلامت دارند."), "fail");
+});

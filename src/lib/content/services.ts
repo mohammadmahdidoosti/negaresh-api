@@ -285,7 +285,9 @@ export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'se
   const addr = input.notes ? null : all.match(ADDRESS);
   checks.push(addr ? { level: 'fail', name: 'آدرس یا تلفن', detail: addr[0] } : { level: 'pass', name: 'آدرس یا تلفن' });
   const onsite = input.onsite || kind === 'rental' ? null : all.match(ONSITE);
-  const warranty = /ضمانت|گارانتی/.test(input.notes ?? '') ? null : all.match(/ضمانت|گارانتی/u);
+  // In a rental a «ضمانت‌نامه» or «چک ضمانت» is the customer's security deposit, not a warranty promise.
+  const warrantyRe = kind === 'rental' ? /(?<!چک\s)ضمانت(?![‌\s]?نامه)|گارانتی/u : /ضمانت|گارانتی/u;
+  const warranty = /ضمانت|گارانتی/.test(input.notes ?? '') ? null : all.match(warrantyRe);
   checks.push(warranty ? { level: 'fail', name: 'قول ضمانت', detail: warranty[0] } : { level: 'pass', name: 'قول ضمانت' });
   checks.push(onsite ? { level: 'fail', name: 'قول تعمیر در محل', detail: onsite[0] } : { level: 'pass', name: 'قول تعمیر در محل' });
   if (kind !== 'repair') {
