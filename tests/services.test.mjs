@@ -258,3 +258,9 @@ test('fabrication: «در محل پروژه» is a fact, a plain «در محل»
   const bad = checkServiceDraft({ ...base, bodyMd: '## الف\nتراشکار در محل شما کار را انجام می‌دهد.' }, { service: 'سوله سازی', kind: 'fabrication' });
   assert.equal(bad.checks.find(c => c.name === 'قول تعمیر در محل').level, 'fail');
 });
+
+test('«تعمیرگاه ماشین‌آلات» is not «تعمیرگاه ما»', () => {
+  const d = { h1: 'سوله سازی', seoTitle: 'سوله سازی: سفارش و هزینه تقریبی', metaDescription: 'x', excerpt: 'x', faq: [], bodyMd: '## الف\nسوله برای تعمیرگاه ماشین‌آلات و انبار کاربرد دارد.' };
+  assert.equal(checkServiceDraft(d, { service: 'سوله سازی', kind: 'fabrication' }).checks.find(c => c.name === 'ادعای نادرست').level, 'pass');
+  assert.equal(checkServiceDraft({ ...d, bodyMd: '## الف\nدر کارگاه ما ساخته می‌شود.' }, { service: 'سوله سازی', kind: 'fabrication' }).checks.find(c => c.name === 'ادعای نادرست').level, 'fail');
+});
