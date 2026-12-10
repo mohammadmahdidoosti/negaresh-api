@@ -238,3 +238,8 @@ test("rental: a security deposit («چک یا ضمانت‌نامه») is not a 
   assert.notEqual(lvl("یک چک ضمانت می‌گیرند."), "fail");
   assert.equal(lvl("دستگاه‌ها ضمانت سلامت دارند."), "fail");
 });
+
+test("the SEO title drops a trailing «| کاروان صنعت» (Rank Math adds the site name)", () => {
+  const d = parseServiceDraft(FAB_RAW.replace("عنوان سئو: برش لیزر: سفارش آنلاین و هزینهٔ تقریبی", "عنوان سئو: برش لیزر: سفارش آنلاین و هزینهٔ تقریبی | کاروان صنعت"));
+  assert.equal(d.seoTitle, "برش لیزر: سفارش آنلاین و هزینهٔ تقریبی");
+});
