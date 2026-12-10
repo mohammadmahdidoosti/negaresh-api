@@ -44,6 +44,8 @@ function parseServiceInput(b: Record<string, unknown>): ServiceInput | string {
     partCategories: list(b.partCategories, 6),
     cities: list(b.cities, 40),
     onsite: b.onsite === true,
+    errorDevice: /^[a-z_]{2,30}$/.test(str(b.errorDevice)) ? str(b.errorDevice) : undefined,
+    errorBrand: /^[a-z_]{2,30}$/.test(str(b.errorBrand)) ? str(b.errorBrand) : undefined,
     reviewer: typeof b.reviewer === 'string' ? b.reviewer : undefined,
     prices,
     notes: typeof b.notes === 'string' ? b.notes.slice(0, 3000) : undefined,

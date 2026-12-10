@@ -55,6 +55,9 @@ export interface ServiceInput {
   partCategories?: string[];
   cities?: string[];
   onsite?: boolean;
+  /** Error-code finder (section 13): device slug such as 'boiler', and the brand slug on a brand page. */
+  errorDevice?: string;
+  errorBrand?: string;
   reviewer?: string;
   /** Only from the owner; never generated. */
   prices?: ServicePrice[];
@@ -400,6 +403,8 @@ export function servicePayload(d: ServiceDraft, html: string, input: ServiceInpu
       cs_srv_reviewer: input.reviewer?.trim() ?? '',
       cs_srv_symptoms: JSON.stringify(d.symptoms.map(x => ({ id: x.id, label: x.label }))),
       cs_srv_kind: input.kind ?? 'repair',
+      ...(input.errorDevice ? { cs_srv_error_device: input.errorDevice } : {}),
+      ...(input.errorBrand ? { cs_srv_error_brand: input.errorBrand } : {}),
       ...(input.kind && input.kind !== 'repair'
         ? {
             cs_srv_capabilities: JSON.stringify((input.capabilities ?? []).filter(c => c.label?.trim() && c.value?.trim())),
