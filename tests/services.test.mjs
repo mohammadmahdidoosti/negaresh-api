@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { tryNative: false, alias: { "@": new URL("../src", import.meta.url).pathname } });
-const { parseServiceDraft, checkServiceDraft, servicePayload, serviceMessages, addSymptomAnchors } = await jiti.import("../src/lib/content/services.ts");
+const { parseServiceDraft, checkServiceDraft, servicePayload, serviceMessages, addSymptomAnchors, softenDraft } = await jiti.import("../src/lib/content/services.ts");
 
 const RAW = `عنوان سئو: تعمیر لیفتراک: عیب‌یابی و هزینهٔ تقریبی
 توضیح متا: تعمیر لیفتراک دیزلی، گازسوز و برقی با تعمیرکاران همکار کاروان صنعت؛ خرابی‌های رایج دکل، هیدرولیک و گیربکس را بشناسید و درخواست تعمیر ثبت کنید.
@@ -242,4 +242,11 @@ test("rental: a security deposit («چک یا ضمانت‌نامه») is not a 
 test("the SEO title drops a trailing «| کاروان صنعت» (Rank Math adds the site name)", () => {
   const d = parseServiceDraft(FAB_RAW.replace("عنوان سئو: برش لیزر: سفارش آنلاین و هزینهٔ تقریبی", "عنوان سئو: برش لیزر: سفارش آنلاین و هزینهٔ تقریبی | کاروان صنعت"));
   assert.equal(d.seoTitle, "برش لیزر: سفارش آنلاین و هزینهٔ تقریبی");
+});
+
+test("order/rental drafts: stock «بهترین گزینه/قیمت» and «سریع‌ترین زمان» are softened; «بهترین کارگاه» still fails QA", () => {
+  const d = softenDraft({ ...parseServiceDraft(FAB_RAW), bodyMd: "## الف\nاین روش بهترین گزینه است و بهترین قیمت را در سریع‌ترین زمان ممکن می‌گیرید." });
+  assert.doesNotMatch(d.bodyMd, /بهترین|سریع/);
+  const e = softenDraft({ ...parseServiceDraft(FAB_RAW), bodyMd: "## الف\nبهترین کارگاه تهران." });
+  assert.equal(checkServiceDraft(e, { kind: "fabrication", service: "برش لیزر", keywords: [{ q: "x" }] }).level, "fail");
 });

@@ -255,6 +255,17 @@ export function parseServiceDraft(raw: string): ServiceDraft {
   return { h1, seoTitle, metaDescription, excerpt, bodyMd: body.trim(), faq, symptoms };
 }
 
+/** Order/rental drafts: the model keeps writing «بهترین گزینه» or «سریع‌ترین زمان» despite the rules; soften those
+ * few stock phrases instead of throwing the whole draft away. Anything else still goes through QA. */
+export function softenDraft(d: ServiceDraft): ServiceDraft {
+  const fix = (t: string) =>
+    t
+      .replace(/بهترین(?=\s+(گزینه|روش|انتخاب|راه|حالت|کیفیت|نتیجه))/g, 'مناسب‌ترین')
+      .replace(/(در\s+)?سریع(?:‌|\s)?ترین\s+زمان(\s+ممکن)?/g, 'در زمان مناسب')
+      .replace(/بهترین\s+قیمت/g, 'قیمت مناسب');
+  return { ...d, h1: fix(d.h1), seoTitle: fix(d.seoTitle), metaDescription: fix(d.metaDescription), excerpt: fix(d.excerpt), bodyMd: fix(d.bodyMd), faq: d.faq.map(f => ({ q: fix(f.q), a: fix(f.a) })) };
+}
+
 export interface ServiceCheck {
   level: 'pass' | 'warn' | 'fail';
   name: string;
@@ -417,7 +428,7 @@ async function build(input: ServiceInput) {
     { model: DEFAULT_DRAFT_MODEL(), maxTokens: 12000, temperature: 0.4, stage: 'content-draft', useFallback: false },
     createExecutionContext(),
   );
-  const draft = parseServiceDraft(raw);
+  const draft = (input.kind ?? 'repair') === 'repair' ? parseServiceDraft(raw) : softenDraft(parseServiceDraft(raw));
   const qa = checkServiceDraft(draft, input);
   // Repair pages link any matched store category; order/rental pages only categories that share a word with the
   // service or its part categories (otherwise «نمای ساختمان» or «موتور دیزل» get linked from a crane page).
