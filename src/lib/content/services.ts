@@ -125,7 +125,7 @@ export const SERVICE_SYSTEM = `تو نویسندهٔ صفحه‌های خدما�
 const COMMON_RULES = `- هرگز ننویس «کارگاه ما»، «تعمیرگاه ما»، «ناوگان ما»، «نمایندگی رسمی» یا «نمایندگی مجاز». بنویس «کارگاه‌های همکار کاروان صنعت» یا «همکاران کاروان صنعت».
 - هیچ مبلغ، تومان، ریال، دستمزد، نرخ یا درصد تخفیف ننویس. فقط عواملی را که روی هزینه اثر دارند توضیح بده (عدد را قالب صفحه نشان می‌دهد).
 - آدرس، شمارهٔ تلفن و ساعت کاری ننویس.
-- «شبانه‌روزی»، «۲۴ ساعته»، «فوری»، «اکسپرس»، «ارسال فوری» و «تحویل همان روز» ننویس مگر در «اطلاعات صاحب سایت» آمده باشد. زمان را فقط از «اطلاعات صاحب سایت» و با «معمولاً» بیاور.
+- «بهترین» (حتی «بهترین قیمت» یا «بهترین گزینه»)، «سریع‌ترین»، «شبانه‌روزی»، «۲۴ ساعته»، «فوری»، «اکسپرس»، «ارسال فوری» و «تحویل همان روز» ننویس مگر در «اطلاعات صاحب سایت» آمده باشد. زمان را فقط از «اطلاعات صاحب سایت» و با «معمولاً» بیاور.
 - از ضمانت یا گارانتی حرف نزن مگر در «اطلاعات صاحب سایت» آمده باشد؛ اگر لازم شد بگو شرایط را همکار پیش از شروع کار اعلام می‌کند.
 - «بهترین»، «ارزان‌ترین»، «تضمینی» و ادعای مطلق ممنوع. نظر یا امتیاز مشتری نساز.
 - عددهای فنی (ضخامت، ابعاد، دقت، تناژ، کاوا) را فقط از «اطلاعات صاحب سایت» بیاور و با «معمولاً» یا «بسته به کارگاه» بنویس؛ عدد فنی از خودت نساز.
@@ -263,7 +263,7 @@ export interface ServiceCheck {
 const CLAIMS = /(کارگاه|تعمیرگاه|تکنسین(?:‌|\s)?های|تعمیرکاران)\s+ما|نمایندگی\s+(رسمی|مجاز)|بهترین|ارزان(?:‌|\s)?ترین|تضمینی|۲۴\s*ساعته|24\s*ساعته/u;
 const MONEY = /((?<![\p{L}\u200c])(?:تومان|ریال)(?![\p{L}])|[0-9۰-۹][0-9۰-۹,٬.]*\s*(هزار|میلیون)|٪\s*تخفیف|درصد\s*تخفیف)/u;
 const ONSITE = /(تعمیر|سرویس|عیب‌یابی|عیب یابی)\s+(در|به)\s+محل|در\s+محل(?![\u200c\p{L}])(?!\s+امن)|اعزام|به\s+محل\s+(شما|کار|مشتری)|سریع(‌|\s)?ترین\s+زمان|همان\s+روز/u;
-const ADDRESS = /(خیابان|کوچه|پلاک|بلوار)\s+[^\s]+|۰۲۱|021|09[0-9]{2}|۰۹[۰-۹]{2}/u;
+const ADDRESS = /(خیابان|کوچه|بلوار)\s+[^\s]+|پلاک\s*[0-9۰-۹]|۰۲۱|021|09[0-9]{2}|۰۹[۰-۹]{2}/u;
 /** Fabrication/rental text may say «۵ هزار قطعه»; only currency words and «… میلیون/میلیارد» amounts count as a price. */
 const MONEY_ORDER = /((?<![\p{L}\u200c])(?:تومان|ریال)(?![\p{L}])|[0-9۰-۹][0-9۰-۹,٬.]*\s*(میلیون|میلیارد)(?!\s*(قطعه|عدد|بار|نفر))|٪\s*تخفیف|درصد\s*تخفیف)/u;
 /** Speed/availability promises the partners may not keep. */
@@ -416,7 +416,12 @@ async function build(input: ServiceInput) {
   );
   const draft = parseServiceDraft(raw);
   const qa = checkServiceDraft(draft, input);
-  const targets = matchCategories(draft.bodyMd).filter(t => t.products > 0);
+  // Repair pages link any matched store category; order/rental pages only categories that share a word with the
+  // service or its part categories (otherwise «نمای ساختمان» or «موتور دیزل» get linked from a crane page).
+  const topic = new Set(`${input.service} ${(input.partCategories ?? []).join(' ')}`.split(/[\s‌،,]+/).filter(w => w.length >= 3 && !/^(اجاره|کرایه|خدمات|سفارش|دستگاه|تجهیزات|قیمت)$/.test(w)));
+  const targets = matchCategories(draft.bodyMd)
+    .filter(t => t.products > 0)
+    .filter(t => (input.kind ?? 'repair') === 'repair' || t.name.split(/[\s‌،,]+/).some(w => topic.has(w)));
   const linked = linkHtml(markdownToSafeHtml(draft.bodyMd), targets, 5);
   let html = addSymptomAnchors(linked.html, draft.symptoms);
   if (input.pillar) html = ensurePillarLink(html, input.pillar);

@@ -221,3 +221,11 @@ test("city page: the city must be in the H1; the prompt carries capabilities, fl
   assert.match(m[1].content, /هزینهٔ حمل جدا/);
   assert.match(m[1].content, /صفحهٔ شهری «تهران»/);
 });
+
+test("«پلاک» as a name plate is not an address; «پلاک ۱۲» is", () => {
+  const base = parseServiceDraft(FAB_RAW);
+  const fab = { kind: "fabrication", service: "برش لیزر", keywords: [{ q: "برش لیزر" }] };
+  const lvl = txt => checkServiceDraft({ ...base, bodyMd: base.bodyMd + "\n" + txt }, fab).level;
+  assert.notEqual(lvl("برای ساخت پلاک و تگ‌های صنعتی کاربرد دارد."), "fail");
+  assert.equal(lvl("دفتر در پلاک ۱۲ است."), "fail");
+});
