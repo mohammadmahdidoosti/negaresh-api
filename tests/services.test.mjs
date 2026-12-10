@@ -250,3 +250,11 @@ test("order/rental drafts: stock «بهترین گزینه/قیمت» and «سر
   const e = softenDraft({ ...parseServiceDraft(FAB_RAW), bodyMd: "## الف\nبهترین کارگاه تهران." });
   assert.equal(checkServiceDraft(e, { kind: "fabrication", service: "برش لیزر", keywords: [{ q: "x" }] }).level, "fail");
 });
+
+test('fabrication: «در محل پروژه» is a fact, a plain «در محل» visit is still a promise', () => {
+  const base = { h1: 'سوله سازی', seoTitle: 'سوله سازی: سفارش و هزینه تقریبی', metaDescription: 'سفارش ساخت سوله با کارگاه‌های همکار', excerpt: 'x', faq: [], bodyMd: '## الف\nاسکلت سوله در کارگاه ساخته و در محل پروژه نصب می‌شود.' };
+  const ok = checkServiceDraft(base, { service: 'سوله سازی', kind: 'fabrication' });
+  assert.equal(ok.checks.find(c => c.name === 'قول تعمیر در محل').level, 'pass');
+  const bad = checkServiceDraft({ ...base, bodyMd: '## الف\nتراشکار در محل شما کار را انجام می‌دهد.' }, { service: 'سوله سازی', kind: 'fabrication' });
+  assert.equal(bad.checks.find(c => c.name === 'قول تعمیر در محل').level, 'fail');
+});

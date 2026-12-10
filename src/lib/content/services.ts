@@ -296,7 +296,9 @@ export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'se
   checks.push(money ? { level: 'fail', name: 'عدد قیمت در متن', detail: money[0] } : { level: 'pass', name: 'عدد قیمت در متن' });
   const addr = input.notes ? null : all.match(ADDRESS);
   checks.push(addr ? { level: 'fail', name: 'آدرس یا تلفن', detail: addr[0] } : { level: 'pass', name: 'آدرس یا تلفن' });
-  const onsite = input.onsite || kind === 'rental' ? null : all.match(ONSITE);
+  // A shed, a steel frame or site welding is built at the customer's project by nature: «در محل پروژه/نصب/کارگاه» is a fact, not a visit promise.
+  const onsiteText = kind === 'fabrication' ? all.replace(/در[\s\u200c]+محل[\s\u200c]+(?:پروژه|نصب|اجرا|کارگاه|کارخانه|ساخت)/gu, '') : all;
+  const onsite = input.onsite || kind === 'rental' ? null : onsiteText.match(ONSITE);
   // In a rental a «ضمانت‌نامه» or «چک ضمانت» is the customer's security deposit, not a warranty promise.
   const warrantyRe = kind === 'rental' ? /(?<!چک\s)ضمانت(?![‌\s]?نامه)|گارانتی/u : /ضمانت|گارانتی/u;
   const warranty = /ضمانت|گارانتی/.test(input.notes ?? '') ? null : all.match(warrantyRe);
