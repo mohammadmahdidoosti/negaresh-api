@@ -5,6 +5,7 @@
  * Facts come only from the product's own data; the text never states a price, warranty, delivery or dealer claim.
  */
 import { createExecutionContext, generateText } from '@/lib/humanizer';
+import { zwnjHealthy } from './pipeline';
 import { markdownToSafeHtml } from '@/lib/markdown-renderer';
 import { DEFAULT_DRAFT_MODEL } from './pipeline';
 import { storeApiGet, storeApiPost } from './storeApi';
@@ -121,19 +122,27 @@ export async function getProduct(id: number): Promise<ProductData> {
 }
 
 export async function draftProduct(p: ProductData, links: LinkTarget[]): Promise<{ draft: ProductDraft; issues: string[] }> {
-  const raw = await generateText(productMessages(p, links), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 4000, temperature: 0.3, stage: 'content-draft', useFallback: false }, createExecutionContext());
-  const draft = parseProductDraft(raw);
+  const gen = async () => parseProductDraft(await generateText(productMessages(p, links), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 4000, temperature: 0.3, stage: 'content-draft', useFallback: false }, createExecutionContext()));
+  // some responses drop every ZWNJ («قطعهای»): regenerate once rather than guess the joins
+  let draft = await gen();
+  if (!zwnjHealthy(draft.bodyMd) || !zwnjHealthy(draft.shortDescription, 25)) draft = await gen();
   // the model sometimes writes only the body; ask once more for the four short fields, from the body it wrote
   if (draft.bodyMd && (!draft.seoTitle || !draft.seoDescription || !draft.shortDescription)) {
     const head = await generateText(headerMessages(p, draft.bodyMd), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 800, temperature: 0.2, stage: 'content-draft', useFallback: false }, createExecutionContext());
-    const h = parseProductDraft(`${head}\nمتن کامل:\n`);
+    let h = parseProductDraft(`${head}\nمتن کامل:\n`);
+    if (!zwnjHealthy(h.shortDescription, 25)) {
+      const again = await generateText(headerMessages(p, draft.bodyMd), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 800, temperature: 0.2, stage: 'content-draft', useFallback: false }, createExecutionContext());
+      h = parseProductDraft(`${again}\nمتن کامل:\n`);
+    }
     draft.seoTitle ||= h.seoTitle;
     draft.seoDescription ||= h.seoDescription;
     draft.shortDescription ||= h.shortDescription;
     draft.imageAlt ||= h.imageAlt;
   }
   draft.seoTitle = draft.seoTitle.slice(0, 65);
-  return { draft, issues: checkProductDraft(draft, links) };
+  const issues = checkProductDraft(draft, links);
+  if (!zwnjHealthy(draft.bodyMd) || !zwnjHealthy(draft.shortDescription, 25)) issues.push('نیم‌فاصله‌های متن افتاده است');
+  return { draft, issues };
 }
 
 export function productItem(id: number, d: ProductDraft) {
