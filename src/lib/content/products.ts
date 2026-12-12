@@ -73,9 +73,12 @@ ${links.map(l => `- ${l.name}: ${l.url}`).join('\n') || '(هیچ)'}`;
   return [{ role: 'system', content: system }, { role: 'user', content: user }];
 }
 
-export function parseProductDraft(raw: string): ProductDraft {
-  const line = (label: string) => (raw.match(new RegExp(`^${label}\\s*[:：]\\s*(.+)$`, 'm'))?.[1] ?? '').trim();
-  const body = raw.split(/^متن کامل\s*[:：]?\s*$/m)[1] ?? '';
+export function parseProductDraft(input: string): ProductDraft {
+  // the model sometimes bolds the labels («**عنوان سئو:**») or puts them under a heading
+  const raw = input.replace(/^\s*#{1,4}\s*/gm, '').replace(/\*\*([^*\n]+?)\*\*/g, '$1');
+  const line = (label: string) => (raw.match(new RegExp(`^\\s*${label}\\s*[:：]\\s*(.+)$`, 'm'))?.[1] ?? '').trim();
+  const parts = input.split(/^\s*(?:#{1,4}\s*)?(?:\*\*)?متن کامل(?:\*\*)?\s*[:：]?\s*(?:\*\*)?\s*$/m);
+  const body = parts[1] ?? '';
   return {
     seoTitle: line('عنوان سئو'),
     seoDescription: line('توضیح متا'),
@@ -95,8 +98,9 @@ export function checkProductDraft(d: ProductDraft, links: LinkTarget[]): string[
   if (d.shortDescription.split(/\s+/).length < 20) issues.push('توضیح کوتاه خیلی کوتاه است');
   const words = d.bodyMd.split(/\s+/).filter(Boolean).length;
   if (words < 120) issues.push(`متن کامل کوتاه است (${words} کلمه)`);
-  const allowed = new Set(links.map(l => l.url));
-  for (const m of d.bodyMd.matchAll(/\]\((https?:[^)\s]+)\)/g)) if (!allowed.has(m[1])) issues.push(`لینک ناشناخته: ${m[1]}`);
+  const canon = (u: string) => { try { return decodeURI(u).replace(/\/?$/, '/'); } catch { return u; } };
+  const allowed = new Set(links.map(l => canon(l.url)));
+  for (const m of d.bodyMd.matchAll(/\]\((https?:[^)\s]+)\)/g)) if (!allowed.has(canon(m[1]))) issues.push(`لینک ناشناخته: ${m[1]}`);
   return issues;
 }
 

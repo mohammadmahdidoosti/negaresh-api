@@ -56,3 +56,12 @@ test("attributesText handles object and array forms", () => {
   assert.match(attributesText({ id: 1, name: "a", attributes: { "ولتاژ": "220" } }), /ولتاژ: 220/);
   assert.match(attributesText({ id: 1, name: "a", attributes: [{ label: "آمپر", value: "32" }] }), /آمپر: 32/);
 });
+
+test("product draft: bold labels parse and encoded links of allowed categories pass", () => {
+  const raw = "**عنوان سئو:** کنتاکتور ۳۲ آمپر\n**توضیح متا:** متن\n**توضیح کوتاه:** کوتاه\n**متن تصویر:** تصویر\n**متن کامل:**\n## معرفی\nبه [کنتاکتور](https://caravansanat.com/product-category/%DA%A9%D9%86%D8%AA%D8%A7%DA%A9%D8%AA%D9%88%D8%B1/) سر بزنید.";
+  const d = parseProductDraft(raw);
+  assert.equal(d.seoTitle, "کنتاکتور ۳۲ آمپر");
+  assert.match(d.bodyMd, /## معرفی/);
+  const issues = checkProductDraft(d, [{ name: "کنتاکتور", url: "https://caravansanat.com/product-category/کنتاکتور/" }]);
+  assert.ok(!issues.some(i => /لینک ناشناخته/.test(i)));
+});
