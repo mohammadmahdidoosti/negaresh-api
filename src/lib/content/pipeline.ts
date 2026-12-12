@@ -12,6 +12,7 @@ import { countWords, transformUnprotected } from '@/lib/text';
 import { CONTENT_TYPES, QUALITY_LEVELS, VOICES, type ContentType, type QualityLevel, type Voice } from '@/lib/types';
 import { usageByStage, usageSummary } from '@/lib/usage-ledger';
 import { catalogText } from './catalog';
+import { researchCategory, type Intent } from './keywords';
 import { fingerprintOf, type CatalogFingerprint } from './watch';
 import { chooseMeta, metaMessages, parseMetaCandidates, type MetaChoice } from './meta';
 import { termsFor, VERIFIED_TERMS } from './glossary';
@@ -40,6 +41,10 @@ export interface ContentRequest {
   humanize?: boolean;
   /** Generate even when the category has no products (default false). */
   force?: boolean;
+  /** Real searches (Google Suggest / Search Console) the page should answer; used instead of the approved list. */
+  searches?: string[];
+  /** Research Google Suggest for this category now and give its questions to the brief (when searches is empty). */
+  autoSearches?: boolean;
   label?: string;
   /** Multiplier on the word range asked of the draft model (experiments); default per model, see lengthFactor. */
   lengthScale?: number;
@@ -264,6 +269,24 @@ const detailList = (c?: QaCheck) => (c?.detail ?? '').replace(/^[^:]*:\s*/, '');
 /** The text above the list with the exact category name in it (adds a closing sentence only when it is missing). */
 type BriefInputWithSearches = { searches?: string[] };
 
+/** Questions buyers type about this category (Google Suggest), best first: troubleshooting, how-to, comparison, specs. */
+const QUESTION_PREFIXES = ['چرا', 'علت', 'نحوه', 'انواع', 'تفاوت', 'چگونه'];
+const INTENT_ORDER: Intent[] = ['آموزش و نصب', 'مقایسه', 'مشخصات و سایز', 'علت و عیب‌یابی', 'عمومی', 'برند و مدل', 'قیمت و خرید'];
+export function pickQuestions(rows: Array<{ q: string; intent: Intent }>, name: string, limit = 20): string[] {
+  const k = norm(name).split(' ')[0] ?? '';
+  const rank = (i: Intent) => { const x = INTENT_ORDER.indexOf(i); return x < 0 ? 99 : x; };
+  return rows
+    .filter(r => r.intent !== 'نامرتبط' && r.intent !== 'نمایندگی و فروشنده' && (!k || norm(r.q).includes(k)))
+    .sort((a, b) => rank(a.intent) - rank(b.intent))
+    .map(r => r.q)
+    .filter((q, i, a) => a.indexOf(q) === i)
+    .slice(0, limit);
+}
+async function suggestedQuestions(catId: string, name: string, signal?: AbortSignal): Promise<string[]> {
+  const rows = await researchCategory({ categoryId: `${catId}:q`, name, seeds: [name], extraPrefixes: QUESTION_PREFIXES, maxRequests: 30, delayMs: 300, signal });
+  return pickQuestions(rows, name);
+}
+
 export function ensureNameAbove(above: string, name: string): string {
   const k = (t: string) => norm(t.replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[،,]/g, ' '));
   if (!above.trim() || k(above).includes(k(name))) return above;
@@ -390,6 +413,15 @@ async function runCategoryContentInner(
     if (list.length) (briefInput as BriefInputWithSearches).searches = list.slice(0, 15);
   } catch {
     /* no approved searches */
+  }
+  if (req.searches?.length) {
+    (briefInput as BriefInputWithSearches).searches = [...new Set(req.searches.map(s => String(s).trim()).filter(Boolean))].slice(0, 20);
+  } else if (req.autoSearches) {
+    try {
+      (briefInput as BriefInputWithSearches).searches = await suggestedQuestions(cat.id, cat.name, ctx.signal);
+    } catch {
+      /* research failed: the brief works from the product data alone */
+    }
   }
   const reused = req.reuseDraftFrom ? await getResult(req.reuseDraftFrom) : undefined;
   if (req.reuseDraftFrom && (!reused || reused.category.id !== cat.id)) {

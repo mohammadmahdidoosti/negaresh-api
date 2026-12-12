@@ -1,6 +1,6 @@
 /**
  * POST /api/v1/content/jobs — queue category content generation (one job per category).
- *   body: { category?: string, categories?: string[], draftModel?, briefModel?, humanize?: boolean, force?: boolean, label?, lengthScale?: 0.4–1.5, humanizerWriter?, humanizerQuality?: simple|readable|precise|strict }
+ *   body: { category?: string, categories?: string[], searches?: string[], autoSearches?: boolean, draftModel?, briefModel?, humanize?: boolean, force?: boolean, label?, lengthScale?: 0.4–1.5, humanizerWriter?, humanizerQuality?: simple|readable|precise|strict }
  * GET  /api/v1/content/jobs — status of recent content jobs (without full results).
  * Poll each job at GET /api/v1/jobs/{id}.
  */
@@ -39,6 +39,8 @@ export async function POST(request: Request) {
     ...(typeof body.briefModel === 'string' && body.briefModel ? { briefModel: body.briefModel } : {}),
     humanize: typeof body.humanize === 'boolean' ? body.humanize : defaultHumanize(),
     force: body.force === true,
+    ...(Array.isArray(body.searches) ? { searches: (body.searches as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 20) } : {}),
+    ...(body.autoSearches === true ? { autoSearches: true } : {}),
     ...(typeof body.label === 'string' && body.label ? { label: body.label.slice(0, 80) } : {}),
     // allowed humanizer writers: the configured draft models (same price caps), e.g. DeepSeek
     ...(typeof body.humanizerWriter === 'string' && DRAFT_MODELS().includes(body.humanizerWriter) ? { humanizerWriter: body.humanizerWriter } : {}),

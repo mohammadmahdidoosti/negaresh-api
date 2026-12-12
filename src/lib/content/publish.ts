@@ -15,6 +15,28 @@ import { categoryBySlug, getCategory, wpTermIdOf } from './taxonomy';
 import { wpGet, wpSend } from './wp';
 
 export const EXCERPT_META = 'caravan_sanat_excerpt';
+/** Category FAQ (store 0.69.23+): JSON [{q,a}], shown under the guide with FAQPage schema. */
+export const FAQ_META = 'cs_cat_faq';
+
+/** The «سؤالات متداول» section of the guide → {q,a} pairs, and the guide without it. */
+export function splitFaq(md: string): { md: string; faq: Array<{ q: string; a: string }> } {
+  const head = md.match(/^##[^#\n].*(سوال|سؤال|پرسش)[^\n]*$/m);
+  if (!head || head.index === undefined) return { md, faq: [] };
+  const start = head.index;
+  const rest = md.slice(start + head[0].length);
+  const next = rest.search(/^##[^#]/m);
+  const section = next < 0 ? rest : rest.slice(0, next);
+  const faq: Array<{ q: string; a: string }> = [];
+  for (const part of section.split(/^###\s+/m).slice(1)) {
+    const [qLine, ...ans] = part.split('\n');
+    const q = qLine.replace(/\*\*/g, '').trim();
+    const a = excerptText(ans.join('\n')).replace(/\n\n/g, ' ').trim();
+    if (q && a) faq.push({ q, a });
+  }
+  if (!faq.length) return { md, faq: [] };
+  const after = next < 0 ? '' : rest.slice(next);
+  return { md: (md.slice(0, start).trimEnd() + (after ? `\n\n${after.trimStart()}` : '')).trim(), faq };
+}
 
 /** Markdown of the text above the list → plain text paragraphs (the field is plain text; the theme adds <p>). */
 export function excerptText(md: string): string {
@@ -30,9 +52,10 @@ export function excerptText(md: string): string {
 }
 
 /** The guide as store HTML: in-text links to other categories, plus a related-categories list at the end. */
-export function descriptionHtml(result: ContentResult, opts: { links?: boolean; related?: boolean } = {}): { html: string; links: Array<{ anchor: string; url: string }> } {
-  const planned = opts.links === false ? [] : planLinks(result.content.below, result.category.id, 5);
-  let md = applyLinks(result.content.below, planned);
+export function descriptionHtml(result: ContentResult, opts: { links?: boolean; related?: boolean; splitFaq?: boolean } = {}): { html: string; links: Array<{ anchor: string; url: string }>; faq: Array<{ q: string; a: string }> } {
+  const split = opts.splitFaq ? splitFaq(result.content.below) : { md: result.content.below, faq: [] };
+  const planned = opts.links === false ? [] : planLinks(split.md, result.category.id, 5);
+  let md = applyLinks(split.md, planned);
   if (opts.related !== false) {
     const s = structuralLinks(result.category.id, { children: 8, siblings: 4 });
     const items = [...s.children, ...s.siblings].filter(t => !planned.some(p => p.target.id === t.id));
@@ -40,7 +63,7 @@ export function descriptionHtml(result: ContentResult, opts: { links?: boolean; 
       md += `\n\n### دسته‌های مرتبط\n\n${[...(s.parent ? [s.parent] : []), ...items].map(t => `- [${t.name}](${t.url})`).join('\n')}`;
     }
   }
-  return { html: markdownToSafeHtml(md).trim(), links: planned.map(l => ({ anchor: l.anchor, url: l.target.url })) };
+  return { html: markdownToSafeHtml(md).trim(), links: planned.map(l => ({ anchor: l.anchor, url: l.target.url })), faq: split.faq };
 }
 
 export interface PublishPayload {
@@ -50,6 +73,9 @@ export interface PublishPayload {
   description: string;
   rankMath: { rank_math_title: string; rank_math_description: string };
   links: Array<{ anchor: string; url: string }>;
+  /** The guide without its FAQ section, and the FAQ itself (written to FAQ_META when the store has it). */
+  descriptionWithoutFaq: string;
+  faq: Array<{ q: string; a: string }>;
 }
 
 async function findTermId(slug: string): Promise<{ id: number; name: string } | null> {
@@ -67,6 +93,7 @@ export async function buildPayload(result: ContentResult): Promise<PublishPayloa
   const term = await findTermId(cat.slug);
   if (!term) throw new Error('دسته در وردپرس پیدا نشد.');
   const desc = descriptionHtml(result);
+  const split = descriptionHtml(result, { splitFaq: true });
   return {
     termId: term.id,
     termName: term.name,
@@ -74,6 +101,8 @@ export async function buildPayload(result: ContentResult): Promise<PublishPayloa
     description: desc.html,
     rankMath: { rank_math_title: result.content.metaTitle, rank_math_description: result.content.metaDescription },
     links: desc.links,
+    descriptionWithoutFaq: split.html,
+    faq: split.faq,
   };
 }
 
@@ -85,6 +114,8 @@ export interface CurrentState {
   excerptWritable: boolean;
   /** Rank Math title/description are writable through the term itself. */
   rankMathWritable?: boolean;
+  /** The category FAQ meta exists on the store (null: not registered). */
+  faq?: string | null;
 }
 
 /** What the category has now: term fields (edit context) and the live page's title/description. */
@@ -113,6 +144,7 @@ export async function currentState(termId: number, pageUrl?: string): Promise<Cu
     pageDescription,
     excerptWritable,
     rankMathWritable,
+    faq: FAQ_META in meta ? String(meta[FAQ_META] ?? '') : null,
   };
 }
 
@@ -140,9 +172,11 @@ export async function publishCategory(result: ContentResult, opts: { allowWithou
   await client.lPush(backupKey(result.category.id), JSON.stringify(backup));
   await client.lTrim(backupKey(result.category.id), 0, 9);
   // 2. term fields
-  const body: Record<string, unknown> = { description: payload.description };
+  const faqWritable = before.faq !== null && before.faq !== undefined && payload.faq.length > 0;
+  const body: Record<string, unknown> = { description: faqWritable ? payload.descriptionWithoutFaq : payload.description };
   const meta: Record<string, string> = {};
   if (before.excerptWritable) meta[EXCERPT_META] = payload.excerpt;
+  if (faqWritable) meta[FAQ_META] = JSON.stringify(payload.faq);
   // the store registers the Rank Math fields on product_cat (caravansanat-core 0.68.10): one write for everything
   if (before.rankMathWritable) Object.assign(meta, payload.rankMath);
   if (Object.keys(meta).length) body.meta = meta;
@@ -162,6 +196,7 @@ export async function publishCategory(result: ContentResult, opts: { allowWithou
     descriptionWritten: after.description.length > 0,
     excerptWritten: before.excerptWritable ? after.excerpt === payload.excerpt : false,
     rankMath: rm.status === 200 ? 'ok' : `HTTP ${rm.status}: ${rm.error ?? ''}`,
+    faq: faqWritable ? payload.faq.length : 0,
   };
   await client.lPush('publish:log', JSON.stringify(entry));
   await client.lTrim('publish:log', 0, 999);
@@ -176,7 +211,10 @@ export async function rollbackCategory(categoryId: string) {
   if (!raw) throw new Error('پشتیبانی برای این دسته نیست.');
   const b = JSON.parse(raw) as Backup;
   const body: Record<string, unknown> = { description: b.before.description };
-  if (b.before.excerptWritable && b.before.excerpt !== null) body.meta = { [EXCERPT_META]: b.before.excerpt };
+  const meta: Record<string, string> = {};
+  if (b.before.excerptWritable && b.before.excerpt !== null) meta[EXCERPT_META] = b.before.excerpt;
+  if (b.before.faq !== null && b.before.faq !== undefined) meta[FAQ_META] = b.before.faq;
+  if (Object.keys(meta).length) body.meta = meta;
   const t = await wpSend<unknown>(`/wp-json/wp/v2/product_cat/${b.termId}`, body);
   if (t.status !== 200) throw new Error(`برگرداندن دسته ناموفق بود: ${t.error ?? t.status}`);
   // Rank Math: the category used the theme template before (no custom title) → empty values bring the template back

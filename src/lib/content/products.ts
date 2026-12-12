@@ -1,0 +1,149 @@
+/**
+ * Product descriptions (store API caravan/v1/product-content, caravansanat-core 0.69.23+):
+ *   read the product (name, attributes, brand, categories), write a short and a full description, SEO title and
+ *   description and the main image alt, and send them to the store — as a preview (nothing saved) or saved.
+ * Facts come only from the product's own data; the text never states a price, warranty, delivery or dealer claim.
+ */
+import { createExecutionContext, generateText } from '@/lib/humanizer';
+import { markdownToSafeHtml } from '@/lib/markdown-renderer';
+import { DEFAULT_DRAFT_MODEL } from './pipeline';
+import { storeApiGet, storeApiPost } from './storeApi';
+
+export interface ProductData {
+  id: number;
+  name: string;
+  url?: string;
+  brand?: string | null;
+  categories?: Array<{ id?: number; name: string; url?: string }>;
+  attributes?: Record<string, string> | Array<{ label?: string; name?: string; value?: string; values?: string[] }>;
+  short_description?: string;
+  description?: string;
+  [k: string]: unknown;
+}
+
+export interface ProductDraft {
+  seoTitle: string;
+  seoDescription: string;
+  shortDescription: string;
+  bodyMd: string;
+  imageAlt: string;
+}
+
+export interface LinkTarget { name: string; url: string }
+
+const FORBIDDEN = /(بهترین|نمایندگی|نماینده رسمی|اورجینال|ارزان[‌\s]?ترین|ارسال (فوری|رایگان)|گارانتی|ضمانت|تومان|ریال|تخفیف|موجودی محدود)/;
+
+export function attributesText(p: ProductData): string {
+  const a = p.attributes;
+  if (!a) return '';
+  if (Array.isArray(a)) {
+    return a.map(x => `${x.label ?? x.name ?? ''}: ${x.value ?? (x.values ?? []).join('، ')}`).filter(l => l.length > 3).join('\n');
+  }
+  return Object.entries(a).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join('، ') : v}`).join('\n');
+}
+
+export function productMessages(p: ProductData, links: LinkTarget[]): Array<{ role: 'system' | 'user'; content: string }> {
+  const cats = (p.categories ?? []).map(c => c.name).join('، ');
+  const system = `تو کارشناس محتوای فروشگاه تجهیزات صنعتی «کاروان صنعت» هستی و توضیح صفحهٔ کالا را به فارسی روان و دقیق می‌نویسی.
+قواعد:
+- همهٔ اطلاعات فنی فقط از «نام کالا» و «ویژگی‌ها» بیاید. عدد، استاندارد، کشور سازنده یا قابلیتی که در داده نیست ننویس. اگر داده کم است، متن کوتاه‌تر بنویس.
+- قیمت، تخفیف، موجودی، ارسال، گارانتی و ضمانت ننویس. کلمه‌های «بهترین»، «نمایندگی»، «اورجینال» و «ارزان‌ترین» را به کار نبر.
+- لحن: کاربردی، بدون اغراق، برای خریدار فنی (تعمیرکار، پیمانکار، صاحب کارگاه).
+- لینک فقط به نشانی‌هایی که در «لینک‌های مجاز» آمده، با Markdown و متن لینک طبیعی؛ هر لینک حداکثر یک بار.
+خروجی را دقیقاً با این برچسب‌ها بنویس:
+عنوان سئو: (حداکثر ۶۰ نویسه، با نام اصلی کالا شروع شود)
+توضیح متا: (۱۲۰ تا ۱۵۵ نویسه، کاربرد و مشخصهٔ اصلی)
+توضیح کوتاه: (۴۰ تا ۶۰ کلمه: کالا چیست، مهم‌ترین مشخصه، کاربرد اصلی)
+متن تصویر: (alt تصویر، حداکثر ۱۰ کلمه)
+متن کامل:
+(Markdown، ۳۰۰ تا ۵۰۰ کلمه، با این بخش‌ها و تیتر ##:
+## معرفی …  (یک یا دو پاراگراف)
+## مشخصات فنی  (جدول دو ستونی «ویژگی | مقدار» فقط از ویژگی‌های داده‌شده)
+## کاربردها  (بولت)
+## نکته‌های انتخاب و نصب  (بولت، عمومی و درست، بدون عدد ساختگی)
+## کالاها و دسته‌های مرتبط  (۲ تا ۴ لینک از لینک‌های مجاز با یک جمله توضیح)
+## پرسش‌های رایج  (۲ یا ۳ سؤال با تیتر ### و جواب کوتاه، فقط اگر جوابش در داده هست))`;
+  const user = `نام کالا: ${p.name}
+برند: ${p.brand || 'نامشخص'}
+دسته‌ها: ${cats || '—'}
+ویژگی‌ها:
+${attributesText(p) || '(ویژگی ثبت نشده است)'}
+لینک‌های مجاز:
+${links.map(l => `- ${l.name}: ${l.url}`).join('\n') || '(هیچ)'}`;
+  return [{ role: 'system', content: system }, { role: 'user', content: user }];
+}
+
+export function parseProductDraft(raw: string): ProductDraft {
+  const line = (label: string) => (raw.match(new RegExp(`^${label}\\s*[:：]\\s*(.+)$`, 'm'))?.[1] ?? '').trim();
+  const body = raw.split(/^متن کامل\s*[:：]?\s*$/m)[1] ?? '';
+  return {
+    seoTitle: line('عنوان سئو'),
+    seoDescription: line('توضیح متا'),
+    shortDescription: line('توضیح کوتاه'),
+    imageAlt: line('متن تصویر'),
+    bodyMd: body.trim(),
+  };
+}
+
+export function checkProductDraft(d: ProductDraft, links: LinkTarget[]): string[] {
+  const issues: string[] = [];
+  const all = [d.seoTitle, d.seoDescription, d.shortDescription, d.bodyMd].join('\n');
+  const bad = all.match(FORBIDDEN);
+  if (bad) issues.push(`کلمهٔ ممنوع: ${bad[0]}`);
+  if (!d.seoTitle || d.seoTitle.length > 65) issues.push('عنوان سئو خالی یا بلند است');
+  if (!d.seoDescription || d.seoDescription.length > 170) issues.push('توضیح متا خالی یا بلند است');
+  if (d.shortDescription.split(/\s+/).length < 20) issues.push('توضیح کوتاه خیلی کوتاه است');
+  const words = d.bodyMd.split(/\s+/).filter(Boolean).length;
+  if (words < 120) issues.push(`متن کامل کوتاه است (${words} کلمه)`);
+  const allowed = new Set(links.map(l => l.url));
+  for (const m of d.bodyMd.matchAll(/\]\((https?:[^)\s]+)\)/g)) if (!allowed.has(m[1])) issues.push(`لینک ناشناخته: ${m[1]}`);
+  return issues;
+}
+
+export async function getProduct(id: number): Promise<ProductData> {
+  const r = await storeApiGet<ProductData | { item?: ProductData; product?: ProductData }>(`/product-content?id=${id}`);
+  const p = (r as { item?: ProductData }).item ?? (r as { product?: ProductData }).product ?? (r as ProductData);
+  return { ...p, id };
+}
+
+export async function draftProduct(p: ProductData, links: LinkTarget[]): Promise<{ draft: ProductDraft; issues: string[] }> {
+  const raw = await generateText(productMessages(p, links), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 4000, temperature: 0.3, stage: 'content-draft', useFallback: false }, createExecutionContext());
+  const draft = parseProductDraft(raw);
+  draft.seoTitle = draft.seoTitle.slice(0, 65);
+  return { draft, issues: checkProductDraft(draft, links) };
+}
+
+export function productItem(id: number, d: ProductDraft) {
+  return {
+    id,
+    short_description: markdownToSafeHtml(d.shortDescription).trim(),
+    description: markdownToSafeHtml(d.bodyMd).trim(),
+    seo_title: d.seoTitle,
+    seo_description: d.seoDescription,
+    image_alt: d.imageAlt,
+  };
+}
+
+/** Draft each product; drafts with issues are reported and not sent. preview=true saves nothing in the store. */
+export async function describeProducts(ids: number[], links: LinkTarget[], opts: { save: boolean; signal?: AbortSignal; onStep?: (s: { stage: string; detail?: string }) => void }) {
+  const results: Array<{ id: number; name?: string; ok: boolean; issues: string[]; draft?: ProductDraft; store?: unknown; error?: string }> = [];
+  const ready: Array<ReturnType<typeof productItem>> = [];
+  for (const id of ids) {
+    opts.signal?.throwIfAborted();
+    try {
+      const p = await getProduct(id);
+      const { draft, issues } = await draftProduct(p, links);
+      results.push({ id, name: p.name, ok: issues.length === 0, issues, draft });
+      if (!issues.length) ready.push(productItem(id, draft));
+      opts.onStep?.({ stage: 'product', detail: `${id}: ${issues.length ? issues.join('؛ ') : 'ok'}` });
+    } catch (error) {
+      results.push({ id, ok: false, issues: [], error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  let store: unknown = null;
+  for (let i = 0; i < ready.length; i += 20) {
+    const batch = ready.slice(i, i + 20);
+    store = await storeApiPost('/product-content', { preview: !opts.save, items: batch });
+  }
+  return { saved: opts.save, sent: ready.length, results, store };
+}

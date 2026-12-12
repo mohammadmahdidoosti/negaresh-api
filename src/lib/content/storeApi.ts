@@ -102,6 +102,23 @@ export async function storeApiGet<T>(path: string, opts: { timeoutMs?: number; s
   throw last ?? new StoreApiError('API فروشگاه پاسخ نداد.', 0);
 }
 
+/** One POST with the key (no automatic retry: writes are not repeated blindly). */
+export async function storeApiPost<T>(path: string, body: unknown, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<T> {
+  const key = storeApiKey();
+  if (!key) throw new StoreApiError('STORE_CONTENT_API_KEY تنظیم نشده است.', 0);
+  await slot();
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? 60_000);
+  const res = await fetch(`${storeBaseUrl()}/wp-json/caravan/v1${path}`, {
+    method: 'POST',
+    headers: { 'X-Caravan-Key': key, 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
+  });
+  const text = await res.text();
+  if (!res.ok) throw new StoreApiError(`API فروشگاه پاسخ ${res.status} داد (${path.split('?')[0]}): ${text.slice(0, 200)}`, res.status);
+  return JSON.parse(text) as T;
+}
+
 /** Every category that has products and no description (pages of 500). */
 export async function categoriesNeedingContent(opts: { minCount?: number; order?: 'count_desc' | 'id_desc'; maxPages?: number } = {}) {
   const items: NeedingItem[] = [];

@@ -104,7 +104,7 @@ export function seedsFor(name: string, parentName: string | undefined, synonyms:
   return [...new Set(out.map(s => s.trim()).filter(Boolean))].slice(0, 3);
 }
 
-export async function researchCategory(input: { categoryId: string; name: string; seeds?: string[]; maxRequests?: number; delayMs?: number; signal?: AbortSignal; fresh?: boolean }): Promise<SuggestRow[]> {
+export async function researchCategory(input: { categoryId: string; name: string; seeds?: string[]; extraPrefixes?: string[]; maxRequests?: number; delayMs?: number; signal?: AbortSignal; fresh?: boolean }): Promise<SuggestRow[]> {
   const client = await kv();
   const key = `kw:suggest:${input.categoryId}`;
   if (client && !input.fresh) {
@@ -115,6 +115,7 @@ export async function researchCategory(input: { categoryId: string; name: string
   const queries: Array<[string, string]> = [];
   for (const s of seeds) {
     queries.push([s, s]);
+    for (const p of input.extraPrefixes ?? []) queries.push([`${p} ${s}`, s]);
     for (const p of PREFIXES) queries.push([`${p} ${s}`, s]);
     for (const x of SUFFIXES) queries.push([`${s} ${x}`, s]);
   }
