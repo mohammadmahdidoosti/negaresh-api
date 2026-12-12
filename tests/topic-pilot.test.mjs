@@ -65,3 +65,10 @@ test("product draft: bold labels parse and encoded links of allowed categories p
   const issues = checkProductDraft(d, [{ name: "کنتاکتور", url: "https://caravansanat.com/product-category/کنتاکتور/" }]);
   assert.ok(!issues.some(i => /لینک ناشناخته/.test(i)));
 });
+
+test('product header: header-only reply parses', async () => {
+  const { parseProductDraft } = await jiti.import('../src/lib/content/products.ts');
+  const h = parseProductDraft('عنوان سئو: کنتاکتور ۹ آمپر\nتوضیح متا: متن متا\nتوضیح کوتاه: یک دو سه\nمتن تصویر: کنتاکتور\nمتن کامل:\n');
+  assert.equal(h.seoTitle, 'کنتاکتور ۹ آمپر');
+  assert.equal(h.imageAlt, 'کنتاکتور');
+});

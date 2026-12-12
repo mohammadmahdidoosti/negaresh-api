@@ -73,6 +73,16 @@ ${links.map(l => `- ${l.name}: ${l.url}`).join('\n') || '(هیچ)'}`;
   return [{ role: 'system', content: system }, { role: 'user', content: user }];
 }
 
+export function headerMessages(p: ProductData, body: string): Array<{ role: 'system' | 'user'; content: string }> {
+  const system = `برای صفحهٔ کالای فروشگاه «کاروان صنعت»، از روی متن داده‌شده فقط این چهار خط را بنویس، دقیقاً با همین برچسب‌ها و بدون هیچ متن دیگری:
+عنوان سئو: (حداکثر ۶۰ نویسه، با نام اصلی کالا شروع شود)
+توضیح متا: (۱۲۰ تا ۱۵۵ نویسه، کاربرد و مشخصهٔ اصلی)
+توضیح کوتاه: (۴۰ تا ۶۰ کلمه در یک خط: کالا چیست، مهم‌ترین مشخصه، کاربرد اصلی)
+متن تصویر: (حداکثر ۱۰ کلمه)
+فقط از اطلاعات متن استفاده کن. قیمت، ارسال، گارانتی، «بهترین»، «نمایندگی»، «اورجینال» و «ارزان‌ترین» ننویس.`;
+  return [{ role: 'system', content: system }, { role: 'user', content: `نام کالا: ${p.name}\n\n${body.slice(0, 6000)}` }];
+}
+
 export function parseProductDraft(input: string): ProductDraft {
   // the model sometimes bolds the labels («**عنوان سئو:**») or puts them under a heading
   const raw = input.replace(/^\s*#{1,4}\s*/gm, '').replace(/\*\*([^*\n]+?)\*\*/g, '$1');
@@ -113,6 +123,15 @@ export async function getProduct(id: number): Promise<ProductData> {
 export async function draftProduct(p: ProductData, links: LinkTarget[]): Promise<{ draft: ProductDraft; issues: string[] }> {
   const raw = await generateText(productMessages(p, links), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 4000, temperature: 0.3, stage: 'content-draft', useFallback: false }, createExecutionContext());
   const draft = parseProductDraft(raw);
+  // the model sometimes writes only the body; ask once more for the four short fields, from the body it wrote
+  if (draft.bodyMd && (!draft.seoTitle || !draft.seoDescription || !draft.shortDescription)) {
+    const head = await generateText(headerMessages(p, draft.bodyMd), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 800, temperature: 0.2, stage: 'content-draft', useFallback: false }, createExecutionContext());
+    const h = parseProductDraft(`${head}\nمتن کامل:\n`);
+    draft.seoTitle ||= h.seoTitle;
+    draft.seoDescription ||= h.seoDescription;
+    draft.shortDescription ||= h.shortDescription;
+    draft.imageAlt ||= h.imageAlt;
+  }
   draft.seoTitle = draft.seoTitle.slice(0, 65);
   return { draft, issues: checkProductDraft(draft, links) };
 }
