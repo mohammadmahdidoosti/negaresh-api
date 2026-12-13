@@ -8,7 +8,8 @@ import { kv } from './store';
 import { StoreApiError, storeApiPost } from './storeApi';
 
 export const GSC_SYNC_LAST = 'gsc-sync:last';
-const PART = 500;
+// small parts: large request bodies between the two servers get cut (MTU), 100 rows ≈ 12 KB
+const PART = 100;
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
