@@ -6,6 +6,7 @@
  */
 import { createCampaign, listCampaigns, categoriesWithCurrentResult, plannedElsewhere, retryFailedPublishes, setCampaignStatus } from './campaigns';
 import { RELINK_LAST, startRelink } from './relink';
+import { GSC_SYNC_LAST, syncCategoryImpressions } from './gscSync';
 import { applyApproved, REVIEW_LAST, startReview } from './review';
 import { kv } from './store';
 import { categoriesNeedingContent, storeApiConfigured, type NeedingItem } from './storeApi';
@@ -351,6 +352,11 @@ export function startDailySchedule(): void {
       if (last && (!reviewLast || Date.now() - Date.parse(reviewLast) > 30 * 24 * 3600_000)) {
         await applyApproved().catch(error => console.error('[daily] keyword apply', error));
         void startReview(Number(process.env.CONTENT_REVIEW_PER_MONTH ?? 400));
+      }
+      // monthly: category impressions → store (keeps its thin-category noindex rule current)
+      const gscLast = await client.get(GSC_SYNC_LAST);
+      if (process.env.CONTENT_GSC_SYNC !== 'off' && (!gscLast || Date.now() - Date.parse(gscLast) > 30 * 24 * 3600_000)) {
+        void syncCategoryImpressions().then(r => console.log('[daily] gsc sync', r.rows, r.parts)).catch(error => console.error('[daily] gsc sync', error));
       }
       const r = last ? await runDaily() : await runDaily({ label: 'جبران عقب‌ماندگی', maxUsd: Number(process.env.CONTENT_CATCHUP_MAX_USD ?? 0) });
       console.log('[daily]', JSON.stringify(r));
