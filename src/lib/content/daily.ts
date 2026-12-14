@@ -330,9 +330,27 @@ export async function dailyStatus() {
 }
 
 export function startDailySchedule(): void {
-  const g = globalThis as { __negareshDailyTimer?: unknown };
+  const g = globalThis as { __negareshDailyTimer?: unknown; __negareshGscTimer?: unknown };
   if (g.__negareshDailyTimer) return;
   void loadOverlay().catch(error => console.error('[daily] overlay', error));
+  // monthly category-impressions sync to the store runs on its own timer, even when the daily content job is off
+  if (process.env.CONTENT_GSC_SYNC !== 'off' && !g.__negareshGscTimer) {
+    const gscTick = async () => {
+      try {
+        const client = await kv();
+        if (!client) return;
+        const gscLast = await client.get(GSC_SYNC_LAST);
+        if (gscLast && Date.now() - Date.parse(gscLast) < 30 * 24 * 3600_000) return;
+        if (!(await client.set('gsc-sync:lock', '1', { NX: true, EX: 6 * 3600 }))) return;
+        const r = await syncCategoryImpressions();
+        console.log('[gsc-sync]', r.rows, r.parts);
+      } catch (error) {
+        console.error('[gsc-sync]', error);
+      }
+    };
+    g.__negareshGscTimer = setInterval(gscTick, 6 * 3600_000);
+    setTimeout(gscTick, 20 * 60_000);
+  }
   if (process.env.CONTENT_DAILY === 'off') return;
   const tick = async () => {
     try {
@@ -352,11 +370,6 @@ export function startDailySchedule(): void {
       if (last && (!reviewLast || Date.now() - Date.parse(reviewLast) > 30 * 24 * 3600_000)) {
         await applyApproved().catch(error => console.error('[daily] keyword apply', error));
         void startReview(Number(process.env.CONTENT_REVIEW_PER_MONTH ?? 400));
-      }
-      // monthly: category impressions → store (keeps its thin-category noindex rule current)
-      const gscLast = await client.get(GSC_SYNC_LAST);
-      if (process.env.CONTENT_GSC_SYNC !== 'off' && (!gscLast || Date.now() - Date.parse(gscLast) > 30 * 24 * 3600_000)) {
-        void syncCategoryImpressions().then(r => console.log('[daily] gsc sync', r.rows, r.parts)).catch(error => console.error('[daily] gsc sync', error));
       }
       const r = last ? await runDaily() : await runDaily({ label: 'جبران عقب‌ماندگی', maxUsd: Number(process.env.CONTENT_CATCHUP_MAX_USD ?? 0) });
       console.log('[daily]', JSON.stringify(r));
