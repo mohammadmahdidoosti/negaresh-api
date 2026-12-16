@@ -7,18 +7,26 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { kv } from './store';
 
-const SEEDS_FILE = join(process.env.CONTENT_DATA_DIR || join(process.cwd(), 'data'), 'kw-seeds-b.json');
-const K = { state: 'kwb:state', cursor: 'kwb:cursor', res: 'kwb:res', stats: 'kwb:stats' } as const;
+const DATA = process.env.CONTENT_DATA_DIR || join(process.cwd(), 'data');
+/** Seed sets: «b» = round 1 (category names, server half), «c» = round 2 (depth 2 on saturated seeds, server part). */
+export const SETS = ['b', 'c'] as const;
+export type SetName = (typeof SETS)[number];
+const keysOf = (set: SetName) => ({ state: `kw${set}:state`, cursor: `kw${set}:cursor`, res: `kw${set}:res`, stats: `kw${set}:stats` });
 const GAP_MS = Number(process.env.SUGGEST_BATCH_GAP_MS ?? 700);
 
 type Seed = [group: string, seed: string];
-const g = globalThis as { __kwbSeeds?: Seed[]; __kwbRunning?: boolean };
+const g = globalThis as { __kwSeeds?: Partial<Record<SetName, Seed[]>>; __kwRunning?: Partial<Record<SetName, boolean>> };
 
 export const norm = (s: string) => (s || '').replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/‌/g, ' ').replace(/\s+/g, ' ').trim();
 
-function seeds(): Seed[] {
-  g.__kwbSeeds ??= JSON.parse(readFileSync(SEEDS_FILE, 'utf8')) as Seed[];
-  return g.__kwbSeeds;
+/** A seed file is either [[group, seed], …] or a plain list of queries (the group is then the row number). */
+function seeds(set: SetName): Seed[] {
+  g.__kwSeeds ??= {};
+  if (!g.__kwSeeds[set]) {
+    const raw = JSON.parse(readFileSync(join(DATA, `kw-seeds-${set}.json`), 'utf8')) as (Seed | string)[];
+    g.__kwSeeds[set] = raw.map((r, i) => (typeof r === 'string' ? [String(i), r] : r));
+  }
+  return g.__kwSeeds[set]!;
 }
 
 async function suggestOnce(q: string): Promise<string[]> {
@@ -42,9 +50,10 @@ export interface BatchStatus {
   updatedAt?: string;
 }
 
-export async function batchStatus(): Promise<BatchStatus> {
+export async function batchStatus(set: SetName = 'b'): Promise<BatchStatus> {
+  const K = keysOf(set);
   const client = await kv();
-  const total = seeds().length;
+  const total = seeds(set).length;
   if (!client) return { state: 'no-redis', cursor: 0, total, done: 0, withSuggestions: 0, failures: 0 };
   const [state, cursor, stats] = await Promise.all([client.get(K.state), client.get(K.cursor), client.get(K.stats)]);
   const s = stats ? (JSON.parse(stats) as Partial<BatchStatus>) : {};
@@ -61,14 +70,16 @@ export async function batchStatus(): Promise<BatchStatus> {
 }
 
 /** The worker loop. Only one runs per process; the state key lets a restarted process pick the job up again. */
-async function run(): Promise<void> {
-  if (g.__kwbRunning) return;
-  g.__kwbRunning = true;
+async function run(set: SetName): Promise<void> {
+  g.__kwRunning ??= {};
+  if (g.__kwRunning[set]) return;
+  g.__kwRunning[set] = true;
+  const K = keysOf(set);
   try {
     const client = await kv();
     if (!client) return;
-    const list = seeds();
-    const st = await batchStatus();
+    const list = seeds(set);
+    const st = await batchStatus(set);
     let i = st.cursor;
     let withSuggestions = st.withSuggestions;
     let failures = st.failures;
@@ -113,35 +124,38 @@ async function run(): Promise<void> {
   } catch (error) {
     console.error('[suggest-batch]', error);
   } finally {
-    g.__kwbRunning = false;
+    g.__kwRunning[set] = false;
   }
 }
 
-export async function startBatch(fresh = false): Promise<BatchStatus> {
+export async function startBatch(fresh = false, set: SetName = 'b'): Promise<BatchStatus> {
+  const K = keysOf(set);
   const client = await kv();
   if (!client) throw new Error('Redis در دسترس نیست.');
   if (fresh) await client.del([K.cursor, K.res, K.stats]);
   await client.set(K.state, 'running');
-  void run();
-  return batchStatus();
+  void run(set);
+  return batchStatus(set);
 }
 
-export async function stopBatch(): Promise<BatchStatus> {
+export async function stopBatch(set: SetName = 'b'): Promise<BatchStatus> {
   const client = await kv();
-  if (client) await client.set(K.state, 'stopped');
-  return batchStatus();
+  if (client) await client.set(keysOf(set).state, 'stopped');
+  return batchStatus(set);
 }
 
 /** Resume after a restart (called from instrumentation). */
 export async function resumeBatchIfRunning(): Promise<void> {
   const client = await kv();
-  if (client && (await client.get(K.state)) === 'running') void run();
+  if (!client) return;
+  for (const set of SETS) if ((await client.get(keysOf(set).state)) === 'running') void run(set);
 }
 
 const csvCell = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 
 /** CSV in the same columns as the sheet's «Suggest» tab: group, seed, parent query, depth, suggestion. */
-export async function exportCsv(): Promise<string> {
+export async function exportCsv(set: SetName = 'b'): Promise<string> {
+  const K = keysOf(set);
   const client = await kv();
   const lines = ['گروه,کلمه‌ی اولیه,کلمه‌ی جستجوشده (والد),عمق,پیشنهاد گوگل'];
   if (!client) return lines.join('\n');

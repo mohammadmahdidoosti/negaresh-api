@@ -1,11 +1,13 @@
 /**
  * GET  /api/v1/suggest/batch            — progress of the bulk Suggest job (server half of the site-wide keyword research).
  * GET  /api/v1/suggest/batch?export=csv — results as CSV (same columns as the Suggest sheet).
- * POST /api/v1/suggest/batch { action: "start" | "resume" | "stop" } — start fresh, resume, or stop.
+ * POST /api/v1/suggest/batch { action: "start" | "resume" | "stop", set?: "b" | "c" } — start fresh, resume, or stop. ?set= on GET too.
  */
 import { apiError, requireApiKey } from '@/lib/api/auth';
 import { readBoundedJson } from '@/lib/request-body';
-import { batchStatus, exportCsv, startBatch, stopBatch } from '@/lib/content/suggestBatch';
+import { batchStatus, exportCsv, SETS, startBatch, stopBatch, type SetName } from '@/lib/content/suggestBatch';
+
+const setOf = (v: unknown): SetName => (SETS.includes(v as SetName) ? (v as SetName) : 'b');
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,12 +15,14 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
-  if (new URL(request.url).searchParams.get('export') === 'csv') {
-    return new Response(await exportCsv(), {
-      headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="suggest-server-half.csv"', 'Cache-Control': 'no-store' },
+  const params = new URL(request.url).searchParams;
+  const set = setOf(params.get('set'));
+  if (params.get('export') === 'csv') {
+    return new Response(await exportCsv(set), {
+      headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="suggest-server-${set}.csv"`, 'Cache-Control': 'no-store' },
     });
   }
-  return Response.json({ ok: true, ...(await batchStatus()) }, { headers: { 'Cache-Control': 'no-store' } });
+  return Response.json({ ok: true, set, ...(await batchStatus(set)) }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(request: Request) {
@@ -31,9 +35,10 @@ export async function POST(request: Request) {
     return apiError(400, 'invalid_json', 'بدنهٔ درخواست JSON معتبر نیست.');
   }
   try {
-    if (body.action === 'stop') return Response.json({ ok: true, ...(await stopBatch()) });
-    if (body.action === 'start') return Response.json({ ok: true, ...(await startBatch(true)) });
-    if (body.action === 'resume') return Response.json({ ok: true, ...(await startBatch(false)) });
+    const set = setOf(body.set);
+    if (body.action === 'stop') return Response.json({ ok: true, set, ...(await stopBatch(set)) });
+    if (body.action === 'start') return Response.json({ ok: true, set, ...(await startBatch(true, set)) });
+    if (body.action === 'resume') return Response.json({ ok: true, set, ...(await startBatch(false, set)) });
   } catch (error) {
     return apiError(503, 'unavailable', (error as Error).message);
   }
