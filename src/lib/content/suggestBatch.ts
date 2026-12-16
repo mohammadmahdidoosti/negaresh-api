@@ -1,0 +1,156 @@
+/**
+ * Bulk Google Suggest (depth 1) for the category-name seeds in data/kw-seeds-b.json — the server's half of the
+ * site-wide keyword research (the other half runs in the owner's Google Sheet). One request at a time with a pause,
+ * longer pauses when Google refuses, progress and results in Redis so a restart or redeploy resumes where it stopped.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { kv } from './store';
+
+const SEEDS_FILE = join(process.env.CONTENT_DATA_DIR || join(process.cwd(), 'data'), 'kw-seeds-b.json');
+const K = { state: 'kwb:state', cursor: 'kwb:cursor', res: 'kwb:res', stats: 'kwb:stats' } as const;
+const GAP_MS = Number(process.env.SUGGEST_BATCH_GAP_MS ?? 700);
+
+type Seed = [group: string, seed: string];
+const g = globalThis as { __kwbSeeds?: Seed[]; __kwbRunning?: boolean };
+
+export const norm = (s: string) => (s || '').replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/‌/g, ' ').replace(/\s+/g, ' ').trim();
+
+function seeds(): Seed[] {
+  g.__kwbSeeds ??= JSON.parse(readFileSync(SEEDS_FILE, 'utf8')) as Seed[];
+  return g.__kwbSeeds;
+}
+
+async function suggestOnce(q: string): Promise<string[]> {
+  const url = `https://suggestqueries.google.com/complete/search?client=firefox&hl=fa&gl=ir&ie=utf-8&oe=utf-8&q=${encodeURIComponent(norm(q))}`;
+  const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw Object.assign(new Error(`Suggest HTTP ${res.status}`), { status: res.status });
+  const data = (await res.json()) as [string, string[]];
+  return (Array.isArray(data?.[1]) ? data[1] : []).map(norm).filter(Boolean);
+}
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+export interface BatchStatus {
+  state: string;
+  cursor: number;
+  total: number;
+  done: number;
+  withSuggestions: number;
+  failures: number;
+  lastError?: string;
+  updatedAt?: string;
+}
+
+export async function batchStatus(): Promise<BatchStatus> {
+  const client = await kv();
+  const total = seeds().length;
+  if (!client) return { state: 'no-redis', cursor: 0, total, done: 0, withSuggestions: 0, failures: 0 };
+  const [state, cursor, stats] = await Promise.all([client.get(K.state), client.get(K.cursor), client.get(K.stats)]);
+  const s = stats ? (JSON.parse(stats) as Partial<BatchStatus>) : {};
+  return {
+    state: state ?? 'idle',
+    cursor: Number(cursor ?? 0),
+    total,
+    done: Number(cursor ?? 0),
+    withSuggestions: s.withSuggestions ?? 0,
+    failures: s.failures ?? 0,
+    lastError: s.lastError,
+    updatedAt: s.updatedAt,
+  };
+}
+
+/** The worker loop. Only one runs per process; the state key lets a restarted process pick the job up again. */
+async function run(): Promise<void> {
+  if (g.__kwbRunning) return;
+  g.__kwbRunning = true;
+  try {
+    const client = await kv();
+    if (!client) return;
+    const list = seeds();
+    const st = await batchStatus();
+    let i = st.cursor;
+    let withSuggestions = st.withSuggestions;
+    let failures = st.failures;
+    let streak = 0;
+    let lastError: string | undefined;
+    while (i < list.length) {
+      if ((await client.get(K.state)) !== 'running') return;
+      const [group, seed] = list[i];
+      let out: string[] | null = null;
+      for (let k = 0; k < 4 && out === null; k++) {
+        try {
+          out = await suggestOnce(seed);
+        } catch (error) {
+          lastError = String((error as Error).message).slice(0, 120);
+          await sleep(3000 + 5000 * k);
+        }
+      }
+      if (out === null) {
+        failures++;
+        streak++;
+        // Google is refusing: back off hard instead of hammering (10 min, then retry the same seed).
+        if (streak >= 3) {
+          await client.set(K.stats, JSON.stringify({ withSuggestions, failures, lastError: `مکث: ${lastError}`, updatedAt: new Date().toISOString() }));
+          await sleep(10 * 60_000);
+          streak = 0;
+          continue;
+        }
+      } else {
+        streak = 0;
+        if (out.length) withSuggestions++;
+        await client.hSet(K.res, String(i), JSON.stringify([group, seed, out]));
+      }
+      i++;
+      await client.set(K.cursor, String(i));
+      if (i % 20 === 0 || i === list.length) {
+        await client.set(K.stats, JSON.stringify({ withSuggestions, failures, lastError, updatedAt: new Date().toISOString() }));
+      }
+      await sleep(GAP_MS);
+    }
+    await client.set(K.stats, JSON.stringify({ withSuggestions, failures, lastError, updatedAt: new Date().toISOString() }));
+    await client.set(K.state, 'done');
+  } catch (error) {
+    console.error('[suggest-batch]', error);
+  } finally {
+    g.__kwbRunning = false;
+  }
+}
+
+export async function startBatch(fresh = false): Promise<BatchStatus> {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  if (fresh) await client.del([K.cursor, K.res, K.stats]);
+  await client.set(K.state, 'running');
+  void run();
+  return batchStatus();
+}
+
+export async function stopBatch(): Promise<BatchStatus> {
+  const client = await kv();
+  if (client) await client.set(K.state, 'stopped');
+  return batchStatus();
+}
+
+/** Resume after a restart (called from instrumentation). */
+export async function resumeBatchIfRunning(): Promise<void> {
+  const client = await kv();
+  if (client && (await client.get(K.state)) === 'running') void run();
+}
+
+const csvCell = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+
+/** CSV in the same columns as the sheet's «Suggest» tab: group, seed, parent query, depth, suggestion. */
+export async function exportCsv(): Promise<string> {
+  const client = await kv();
+  const lines = ['گروه,کلمه‌ی اولیه,کلمه‌ی جستجوشده (والد),عمق,پیشنهاد گوگل'];
+  if (!client) return lines.join('\n');
+  const all = await client.hGetAll(K.res);
+  const keys = Object.keys(all).map(Number).sort((a, b) => a - b);
+  for (const k of keys) {
+    const [group, seed, out] = JSON.parse(all[String(k)]) as [string, string, string[]];
+    if (!out.length) lines.push([group, seed, seed, '1', ''].map(csvCell).join(','));
+    for (const s of out) lines.push([group, seed, seed, '1', s].map(csvCell).join(','));
+  }
+  return '﻿' + lines.join('\n');
+}

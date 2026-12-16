@@ -7,4 +7,6 @@ export async function register() {
   startWatchSchedule();
   const { startDailySchedule } = await import('./lib/content/daily');
   startDailySchedule();
+  const { resumeBatchIfRunning } = await import('./lib/content/suggestBatch');
+  void resumeBatchIfRunning();
 }
