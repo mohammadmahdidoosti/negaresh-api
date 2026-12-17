@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { kv } from './store';
 
 const DATA = process.env.CONTENT_DATA_DIR || join(process.cwd(), 'data');
@@ -186,4 +187,22 @@ export async function exportCsv(set: SetName = 'b'): Promise<string> {
     for (const s of out) lines.push([group, seed, seed, '1', s].map(csvCell).join(','));
   }
   return '﻿' + lines.join('\n');
+}
+
+/** A single-use download link for one set's CSV (valid 30 minutes), so the file can be fetched without the API key. */
+export async function exportToken(set: SetName): Promise<string> {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  const token = randomBytes(24).toString('hex');
+  await client.set(`kwexport:${token}`, set, { EX: 30 * 60 });
+  return token;
+}
+
+/** The set a token was issued for, consuming the token; null when it is unknown or expired. */
+export async function redeemExportToken(token: string): Promise<SetName | null> {
+  if (!/^[a-f0-9]{48}$/.test(token)) return null;
+  const client = await kv();
+  if (!client) return null;
+  const set = await client.getDel(`kwexport:${token}`);
+  return set && SETS.includes(set as SetName) ? (set as SetName) : null;
 }
