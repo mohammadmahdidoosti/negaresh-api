@@ -1,11 +1,11 @@
 /**
  * GET  /api/v1/suggest/batch            — progress of the bulk Suggest job (server half of the site-wide keyword research).
  * GET  /api/v1/suggest/batch?export=csv — results as CSV (same columns as the Suggest sheet).
- * POST /api/v1/suggest/batch { action: "start" | "resume" | "stop", set?: "b" | "c" } — start fresh, resume, or stop. ?set= on GET too.
+ * POST /api/v1/suggest/batch { action: "start" | "resume" | "stop" | "queue", set?: "b" | "c" | "d" } — start fresh, resume, or stop. ?set= on GET too.
  */
 import { apiError, requireApiKey } from '@/lib/api/auth';
 import { readBoundedJson } from '@/lib/request-body';
-import { batchStatus, exportCsv, SETS, startBatch, stopBatch, type SetName } from '@/lib/content/suggestBatch';
+import { batchStatus, exportCsv, queueBatch, SETS, startBatch, stopBatch, type SetName } from '@/lib/content/suggestBatch';
 
 const setOf = (v: unknown): SetName => (SETS.includes(v as SetName) ? (v as SetName) : 'b');
 
@@ -39,6 +39,7 @@ export async function POST(request: Request) {
     if (body.action === 'stop') return Response.json({ ok: true, set, ...(await stopBatch(set)) });
     if (body.action === 'start') return Response.json({ ok: true, set, ...(await startBatch(true, set)) });
     if (body.action === 'resume') return Response.json({ ok: true, set, ...(await startBatch(false, set)) });
+    if (body.action === 'queue') return Response.json({ ok: true, set, ...(await queueBatch(set)) });
   } catch (error) {
     return apiError(503, 'unavailable', (error as Error).message);
   }

@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { kv } from './store';
 
 const DATA = process.env.CONTENT_DATA_DIR || join(process.cwd(), 'data');
-/** Seed sets: «b» = round 1 (category names, server half), «c» = round 2 (depth 2 on saturated seeds, server part). */
-export const SETS = ['b', 'c'] as const;
+/** Seed sets: «b» = round 1 (category names, server half), «c» = round 2 (depth 2, server part), «d» = round 2 leftovers the sheet could not finish. */
+export const SETS = ['b', 'c', 'd'] as const;
 export type SetName = (typeof SETS)[number];
 const keysOf = (set: SetName) => ({ state: `kw${set}:state`, cursor: `kw${set}:cursor`, res: `kw${set}:res`, stats: `kw${set}:stats` });
 const GAP_MS = Number(process.env.SUGGEST_BATCH_GAP_MS ?? 700);
@@ -121,6 +121,14 @@ async function run(set: SetName): Promise<void> {
     }
     await client.set(K.stats, JSON.stringify({ withSuggestions, failures, lastError, updatedAt: new Date().toISOString() }));
     await client.set(K.state, 'done');
+    // Start the next set waiting in line, so two sets never hit Google at the same time.
+    for (const next of SETS) {
+      if (next !== set && (await client.get(keysOf(next).state)) === 'queued') {
+        await client.set(keysOf(next).state, 'running');
+        setTimeout(() => void run(next), 1000);
+        break;
+      }
+    }
   } catch (error) {
     console.error('[suggest-batch]', error);
   } finally {
@@ -135,6 +143,17 @@ export async function startBatch(fresh = false, set: SetName = 'b'): Promise<Bat
   if (fresh) await client.del([K.cursor, K.res, K.stats]);
   await client.set(K.state, 'running');
   void run(set);
+  return batchStatus(set);
+}
+
+/** Put a set in line: it starts by itself when the running set finishes (or now, if nothing is running). */
+export async function queueBatch(set: SetName): Promise<BatchStatus> {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  const busy = await Promise.all(SETS.filter(x => x !== set).map(async x => (await client.get(keysOf(x).state)) === 'running'));
+  if (!busy.some(Boolean)) return startBatch(true, set);
+  await client.del([keysOf(set).cursor, keysOf(set).res, keysOf(set).stats]);
+  await client.set(keysOf(set).state, 'queued');
   return batchStatus(set);
 }
 
