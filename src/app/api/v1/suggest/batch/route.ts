@@ -2,7 +2,7 @@
  * GET  /api/v1/suggest/batch            — progress of the bulk Suggest job (server half of the site-wide keyword research).
  * GET  /api/v1/suggest/batch?export=csv — results as CSV (same columns as the Suggest sheet).
  * GET  /api/v1/suggest/batch?token=…    — the same CSV through a single-use 30-minute link ({ action: "export-token" }).
- * POST /api/v1/suggest/batch { action: "start" | "resume" | "stop" | "queue", set?: "b" | "c" | "d" } — start fresh, resume, or stop. ?set= on GET too.
+ * POST /api/v1/suggest/batch { action: "start" | "resume" | "stop" | "queue", set?: "b" | "c" | "d" | "e" } — start fresh, resume, or stop. ?set= on GET too.
  */
 import { apiError, requireApiKey } from '@/lib/api/auth';
 import { readBoundedJson } from '@/lib/request-body';

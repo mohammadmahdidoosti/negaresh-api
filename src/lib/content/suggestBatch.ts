@@ -9,8 +9,8 @@ import { randomBytes } from 'node:crypto';
 import { kv } from './store';
 
 const DATA = process.env.CONTENT_DATA_DIR || join(process.cwd(), 'data');
-/** Seed sets: «b» = round 1 (category names, server half), «c» = round 2 (depth 2, server part), «d» = round 2 leftovers the sheet could not finish. */
-export const SETS = ['b', 'c', 'd'] as const;
+/** Seed sets: «b» = round 1 (category names, server half), «c» = round 2 (depth 2, server part), «d» = round 2 leftovers the sheet could not finish, «e» = question words (چیست، چطور، تعمیر، فرق، بهترین) for categories with few questions. */
+export const SETS = ['b', 'c', 'd', 'e'] as const;
 export type SetName = (typeof SETS)[number];
 const keysOf = (set: SetName) => ({ state: `kw${set}:state`, cursor: `kw${set}:cursor`, res: `kw${set}:res`, stats: `kw${set}:stats` });
 const GAP_MS = Number(process.env.SUGGEST_BATCH_GAP_MS ?? 700);
