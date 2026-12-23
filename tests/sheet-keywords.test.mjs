@@ -132,3 +132,13 @@ test("sitemap URLs mark the indexable rows; URLs no row matches are counted", as
   assert.equal(s.rows[1][5], 0);
   assert.equal(s.sitemap.unmatched, 1);
 });
+
+test("Google overlap rule for the category audit: ≥3 merge, ≤1 separate, 2 decided by the «قیمت» test", async () => {
+  const { verdictOf, pairsOf } = await jiti.import("../src/lib/content/serpBatch.ts");
+  assert.equal(verdictOf(3), "merge");
+  assert.equal(verdictOf(1), "separate");
+  assert.equal(verdictOf(2, 2), "merge");
+  assert.equal(verdictOf(2, 1), "separate");
+  const p = pairsOf("r6");
+  assert.ok(p.length > 2000 && typeof p[0][1] === "string" && Number.isInteger(p[0][0]));
+});
