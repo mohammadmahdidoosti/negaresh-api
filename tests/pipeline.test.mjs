@@ -1191,9 +1191,13 @@ test('model capacity refuses oversized context or completion before paid calls',
   assert.doesNotThrow(() => validateModelCapacity(model, 5000, 4000));
   assert.throws(() => validateModelCapacity(model, 7000, 4000), /ظرفیت/);
   assert.throws(() => validateModelCapacity(model, 1000, 5000), /سقف خروجی/);
-  // one small endpoint of a model that other providers serve with a wider context does not refuse it
-  const many = { id: 'deepseek/deepseek-v4.1-flash-1214', supported_parameters: [], context_length: 1048576, top_provider: { context_length: 131072, max_completion_tokens: 4096 } };
-  assert.doesNotThrow(() => validateModelCapacity(many, 20000, 12000));
+});
+
+test('the widest live endpoint decides a model\'s output cap, not the cheapest one', async () => {
+  const { widestOf } = await jiti.import('../src/lib/openrouter.ts');
+  assert.equal(widestOf([{ max_completion_tokens: 4096, status: 0 }, { max_completion_tokens: 65536, status: 0 }, { max_completion_tokens: 200000, status: -1 }]), 65536);
+  assert.equal(widestOf([{ max_completion_tokens: 4096 }, { max_completion_tokens: null }]), null);
+  assert.throws(() => widestOf([{ max_completion_tokens: 4096, status: -2 }]));
 });
 
 test('explicit upstream throttling uses the bounded fallback after backoff', async (t) => {
