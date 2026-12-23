@@ -1,6 +1,7 @@
 /**
  * POST /api/v1/content/store-categories — read every product category from the store now (WordPress, read only) and
- *   keep it as the snapshot; answers with the totals. GET — the stored snapshot's totals.
+ *   keep it as the snapshot; answers with the totals. { "source": "taxonomy" } keeps Negaresh's copy of the tree
+ *   instead (when the store's term list fails). GET — the stored snapshot's totals.
  * The rows are served by /api/v1/content/store-categories/snapshot.
  */
 import { apiError, requireApiKey } from '@/lib/api/auth';
@@ -13,8 +14,9 @@ export const maxDuration = 600;
 export async function POST(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
+  const body = (await request.json().catch(() => ({}))) as { source?: string };
   try {
-    return Response.json({ ok: true, ...(await takeStoreSnapshot()) }, { headers: { 'Cache-Control': 'no-store' } });
+    return Response.json({ ok: true, ...(await takeStoreSnapshot(body.source === 'taxonomy' ? 'taxonomy' : 'wordpress')) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return apiError(502, 'store_read_failed', error instanceof Error ? error.message : String(error));
   }

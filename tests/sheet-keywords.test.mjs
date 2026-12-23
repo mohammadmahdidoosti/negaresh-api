@@ -112,3 +112,14 @@ test("the store snapshot keeps id, decoded slug, parent and count of every categ
   assert.equal(s.total, 2);
   assert.equal(s.withProducts, 1);
 });
+
+test("the taxonomy snapshot uses store term ids for rows and parents", async () => {
+  const { snapshotFromTaxonomy } = await jiti.import("../src/lib/content/storeSnapshot.ts");
+  const { findCategory, wpTermIdOf } = await jiti.import("../src/lib/content/taxonomy.ts");
+  const s = snapshotFromTaxonomy("t");
+  assert.equal(s.source, "taxonomy");
+  assert.ok(s.total > 1000);
+  const cat = findCategory("زانو");
+  const wp = wpTermIdOf(cat.id);
+  if (wp) assert.ok(s.rows.some(r => r[0] === wp && r[1] === cat.name));
+});
