@@ -16,6 +16,7 @@ import { researchCategory, type Intent } from './keywords';
 import { fingerprintOf, type CatalogFingerprint } from './watch';
 import { chooseMeta, metaMessages, parseMetaCandidates, type MetaChoice } from './meta';
 import { termsFor, VERIFIED_TERMS } from './glossary';
+import { getSheetKeywords } from './sheetKeywords';
 import { briefMessages, draftMessages, factCheckMessages, formatDraft, normalizeHeadings, parseBrief, parseDraft, parseFactFindings, PROMPT_VERSION, repairMessages, zwnjMessages, type Brief, type DraftSections, type FactFinding } from './prompts';
 import { repeatedSentences, runQa, type QaCheck, type QaLevel } from './qa';
 import { fetchProductData, twinsOf } from './site';
@@ -43,6 +44,8 @@ export interface ContentRequest {
   force?: boolean;
   /** Real searches (Google Suggest / Search Console) the page should answer; used instead of the approved list. */
   searches?: string[];
+  /** Do not use the keyword sheet's data for this category (it is used by default when stored). */
+  noSheet?: boolean;
   /** Research Google Suggest for this category now and give its questions to the brief (when searches is empty). */
   autoSearches?: boolean;
   label?: string;
@@ -84,6 +87,8 @@ export interface ContentResult {
   data: { twins?: string[]; productSample: number; productsRead?: number; brands: Array<{ brand: string; count: number }>; specs: Record<string, string[]>; catalog?: string; fingerprint?: CatalogFingerprint; siteError?: string };
   /** Draft compared with the catalog by a second reader; findings go into the repair call. */
   factCheck?: { ran: boolean; findings: FactFinding[]; remaining: FactFinding[] };
+  /** Keyword-sheet data used for this result (Phase 1); products are linked when publishing. */
+  sheet?: { buy: number; questions: number; sections: number; products: Array<{ anchor: string; url: string }> };
   /** How the SEO title/description were chosen (separate meta step). */
   meta?: Omit<MetaChoice, 'title' | 'description'> & { ran: boolean };
   brief: Brief & { droppedFacts: number };
@@ -414,6 +419,14 @@ async function runCategoryContentInner(
   } catch {
     /* no approved searches */
   }
+  // keyword-sheet data (Phase 1): purchase searches, FAQ questions and in-page sections from the research sheet
+  const sheet = req.noSheet ? null : await getSheetKeywords(cat.id).catch(() => null);
+  if (sheet) {
+    const bi = briefInput as BriefInputWithSearches & { buyPhrases?: string[]; sectionHints?: string[] };
+    if (sheet.buy.length) bi.buyPhrases = sheet.buy;
+    if (sheet.sections.length) bi.sectionHints = sheet.sections;
+    if (sheet.questions.length) bi.searches = [...new Set([...sheet.questions, ...(bi.searches ?? [])])].slice(0, 20);
+  }
   if (req.searches?.length) {
     (briefInput as BriefInputWithSearches).searches = [...new Set(req.searches.map(s => String(s).trim()).filter(Boolean))].slice(0, 20);
   } else if (req.autoSearches) {
@@ -738,6 +751,7 @@ async function runCategoryContentInner(
         hub: effectiveTier === 'hub',
         types: hubTypes,
         ...(twins.length ? { twins } : {}),
+        ...(sheet?.buy.length ? { buyPhrases: sheet.buy.slice(0, 10) } : {}),
       }), { model: briefModel, maxTokens: 2500, temperature: 0.7, stage: 'content-meta', useFallback: false, ...caps() }, ctx);
       candidates = parseMetaCandidates(raw);
     } catch {
@@ -780,6 +794,7 @@ async function runCategoryContentInner(
     models: { brief: briefModel, draft: draftModel, humanize: humanized.applied, lengthScale: scale, naturalDraft, catalogFacts, freeLength, ...(humanizerWriter ? { humanizerWriter } : {}), ...(humanized.applied ? { humanizerGuards: guardMode, humanizerQuality } : {}) },
     data: { ...(twins.length ? { twins } : {}), productSample: products.names.length, productsRead: allNames.length, brands: products.brands, specs: products.specs, ...(catalog ? { catalog } : {}), ...(products.error ? {} : { fingerprint: fingerprintOf({ total: products.total, brands: products.brands, catalog: products.catalog }) }), ...(products.error ? { siteError: products.error } : {}) },
     ...(factCheck ? { factCheck } : {}),
+    ...(sheet ? { sheet: { buy: sheet.buy.length, questions: sheet.questions.length, sections: sheet.sections.length, products: sheet.products } } : {}),
     ...(meta ? { meta } : {}),
     brief: cleanBrief,
     content,

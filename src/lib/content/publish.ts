@@ -56,6 +56,11 @@ export function descriptionHtml(result: ContentResult, opts: { links?: boolean; 
   const split = opts.splitFaq ? splitFaq(result.content.below) : { md: result.content.below, faq: [] };
   const planned = opts.links === false ? [] : planLinks(split.md, result.category.id, 5);
   let md = applyLinks(split.md, planned);
+  // keyword sheet: products people search for by name (anchor = the search), before the related categories
+  const products = (result.sheet?.products ?? []).filter(p => p.anchor && /^https:\/\//.test(p.url) && !md.includes(p.url)).slice(0, 6);
+  if (opts.links !== false && products.length) {
+    md += `\n\n### کالاهای پرجستجو در این دسته\n\n${products.map(p => `- [${p.anchor.replace(/[[\]]/g, '')}](${p.url})`).join('\n')}`;
+  }
   if (opts.related !== false) {
     const s = structuralLinks(result.category.id, { children: 8, siblings: 4 });
     const items = [...s.children, ...s.siblings].filter(t => !planned.some(p => p.target.id === t.id));

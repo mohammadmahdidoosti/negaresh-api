@@ -1,0 +1,59 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createJiti } from "jiti";
+
+const jiti = createJiti(import.meta.url, { tryNative: false, alias: { "@": new URL("../src", import.meta.url).pathname } });
+const { normalizeSheetItem, cleanProducts, resolveSheetCategory, SHEET_LIMITS } = await jiti.import("../src/lib/content/sheetKeywords.ts");
+const { descriptionHtml } = await jiti.import("../src/lib/content/publish.ts");
+const { briefMessages } = await jiti.import("../src/lib/content/prompts.ts");
+const { metaMessages } = await jiti.import("../src/lib/content/meta.ts");
+const { findCategory, wpTermIdOf } = await jiti.import("../src/lib/content/taxonomy.ts");
+
+test("sheet items are trimmed, deduplicated and capped", () => {
+  const buy = Array.from({ length: 30 }, (_, i) => `موتور آسانسور ${i}`);
+  const d = normalizeSheetItem({ buy: [" قیمت موتور  آسانسور ", "قیمت موتور آسانسور", ...buy], questions: ["", "موتور گیرلس چیست"], sections: "x" });
+  assert.equal(d.buy[0], "قیمت موتور آسانسور");
+  assert.equal(d.buy.length, SHEET_LIMITS.buy);
+  assert.deepEqual(d.questions, ["موتور گیرلس چیست"]);
+  assert.deepEqual(d.sections, []);
+});
+
+test("only our own product pages are kept as product links, one per anchor", () => {
+  const p = cleanProducts([
+    { anchor: "موتور ویتور", url: "https://caravansanat.com/product/موتور-ویتور/" },
+    { anchor: "موتور ویتور", url: "https://caravansanat.com/product/دیگر/" },
+    { anchor: "رقیب", url: "https://example.com/product/x/" },
+    { anchor: "دسته", url: "https://caravansanat.com/product-category/x/" },
+    { anchor: "http", url: "http://caravansanat.com/product/y/" },
+  ]);
+  assert.equal(p.length, 1);
+  assert.match(p[0].url, /^https:\/\/caravansanat\.com\/product\//);
+});
+
+test("the sheet's term ids resolve to categories", () => {
+  const cat = findCategory("زانو");
+  assert.equal(resolveSheetCategory({ catId: cat.id }), cat.id);
+  const wp = wpTermIdOf(cat.id);
+  if (wp) assert.equal(resolveSheetCategory({ wpTermId: wp }), cat.id);
+  assert.equal(resolveSheetCategory({ wpTermId: "abc" }), undefined);
+});
+
+test("sheet products are linked in the published guide", () => {
+  const cat = findCategory("زانو");
+  const url = "https://caravansanat.com/product/%D8%B2%D8%A7%D9%86%D9%88-110/";
+  const result = { category: { id: cat.id, name: "زانو" }, content: { below: "## انواع زانو\n\nمتن." }, sheet: { buy: 1, questions: 0, sections: 0, products: [{ anchor: "زانو ۱۱۰ پلیکا", url }] } };
+  const { html } = descriptionHtml(result);
+  assert.match(html, /<h3>کالاهای پرجستجو در این دسته<\/h3>/);
+  assert.ok(html.includes(`href="${url}"`));
+  assert.doesNotMatch(descriptionHtml({ ...result, sheet: undefined }).html, /کالاهای پرجستجو/);
+});
+
+test("brief and meta prompts carry the sheet's purchase searches", () => {
+  const sys = briefMessages({ category: { name: "زانو", path: "x", level: 2, synonyms: "", productCount: 5, tier: "small" }, l1Profile: null, l2Profile: null, buyPhrases: ["قیمت زانو پلیکا"], siblings: [], children: [], products: { sample: [], brands: [], specs: {} } });
+  assert.match(sys[0].content, /buyPhrases/);
+  assert.match(sys[1].content, /قیمت زانو پلیکا/);
+  const m = metaMessages({ name: "زانو", path: "x", above: "y", brands: [], facts: [], families: [], buyPhrases: ["قیمت زانو پلیکا"] });
+  assert.match(m[0].content, /عبارت‌های خرید پرجستجو/);
+  assert.match(m[1].content, /قیمت زانو پلیکا/);
+  assert.doesNotMatch(metaMessages({ name: "زانو", path: "x", above: "y", brands: [], facts: [], families: [] })[0].content, /عبارت‌های خرید پرجستجو/);
+});

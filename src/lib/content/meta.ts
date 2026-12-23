@@ -147,7 +147,7 @@ export function chooseMeta(input: { titles: string[]; descriptions: string[]; na
   };
 }
 
-export function metaMessages(input: { name: string; path: string; above: string; brands: string[]; facts: string[]; families: string[]; hub?: boolean; types?: string[]; twins?: string[] }) {
+export function metaMessages(input: { name: string; path: string; above: string; brands: string[]; facts: string[]; families: string[]; hub?: boolean; types?: string[]; twins?: string[]; buyPhrases?: string[] }) {
   const max = suffixOn() ? TITLE_MAX - SITE_SUFFIX.length : TITLE_MAX;
   const system = `تو متخصص سئوی فروشگاه «کاروان صنعت» هستی. برای صفحهٔ دستهٔ محصول «${input.name}» عنوان سئو (title) و توضیح متا (meta description) بنویس.
 قواعد عنوان (هر کدام):
@@ -155,7 +155,7 @@ export function metaMessages(input: { name: string; path: string; above: string;
 - حداکثر ${max} نویسه، بدون نام سایت (بشمار).
 - عبارت‌هایی که خریدار جستجو می‌کند مجاز و مطلوب‌اند: «خرید»، «قیمت»، «قیمت روز»، «لیست قیمت». در بیشتر گزینه‌ها یکی از آن‌ها را طبیعی بیاور.
 - ${input.hub ? 'این صفحهٔ مادر (هاب) است: بعد از نام دسته، نوع‌های اصلی محصول را بیاور (از «نوع‌های اصلی»)، نه یک محصول جزئی یا یک برند.' : 'بعد از نام دسته، با « | » مهم‌ترین تمایز واقعی همین دسته: برندهای اصلی، نوع‌ها یا بازهٔ مشخصات (فقط از داده).'}
-قواعد توضیح متا (هر کدام):
+${input.buyPhrases?.length ? '- «عبارت‌های خرید پرجستجو» را مردم واقعاً جستجو می‌کنند؛ در دست‌کم دو گزینه، یکی از آن‌ها را که با داده جور است عیناً بعد از نام دسته یا به‌جای تمایز بیاور (اگر طول اجازه داد).\n' : ''}قواعد توضیح متا (هر کدام):
 - ${DESC_MIN} تا ${DESC_MAX} نویسه (این مهم است؛ بشمار).
 - نام دسته، یک یا دو برند اصلی، یک واقعیت مشخص از داده (مثلاً بازهٔ سایز یا نوع‌ها) و دعوت کوتاه به خرید، استعلام قیمت یا مشاوره از کاروان صنعت.
 ${input.twins?.length ? `- دستهٔ ${input.twins.map(t => `«${t}»`).join('، ')} همین کالاها را دارد: کلمهٔ کلیدی این صفحه فقط «${input.name}» است؛ نام آن دسته و عبارت مشترک با آن را در عنوان و توضیح نیاور و تمایز را از معنای «${input.name}» بگیر.\n` : ''}ممنوع در هر دو: تخفیف، ارزان، بهترین، برترین، ارسال رایگان، اغراق، عدد قیمت؛ هر برند یا عددی که در داده نیست.
@@ -167,6 +167,7 @@ ${input.twins?.length ? `- دستهٔ ${input.twins.map(t => `«${t}»`).join('�
       'برندهای اصلی (به ترتیب سهم)': input.brands,
       'خانواده‌های اصلی محصول': input.families,
       ...(input.types?.length ? { 'نوع‌های اصلی (زیردسته‌ها، به ترتیب تعداد محصول)': input.types } : {}),
+      ...(input.buyPhrases?.length ? { 'عبارت‌های خرید پرجستجو': input.buyPhrases } : {}),
       'واقعیت‌ها': input.facts,
       'متن بالای لیست': input.above.slice(0, 900),
     },

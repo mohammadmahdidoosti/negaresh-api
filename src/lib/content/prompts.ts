@@ -4,7 +4,7 @@
  */
 import type { Tier } from './taxonomy';
 
-export const PROMPT_VERSION = 'content-v1.9';
+export const PROMPT_VERSION = 'content-v1.9'; // v1.9 + keyword-sheet rules 12–13 (results that used the sheet carry `sheet`)
 
 export interface BriefInput {
   category: {
@@ -20,6 +20,10 @@ export interface BriefInput {
   l2Profile: unknown;
   /** What people type into Google around this category (Google Suggest), filtered to what the product data can answer. */
   searches?: string[];
+  /** Purchase searches from the keyword research sheet (most searched first): for headings and text, verbatim. */
+  buyPhrases?: string[];
+  /** Sub-types people search for that belong on this page as a section (they have no page of their own). */
+  sectionHints?: string[];
   siblings: string[];
   children: string[];
   products: {
@@ -67,6 +71,8 @@ export function briefMessages(input: BriefInput) {
 9. مخاطب را صادقانه تعیین کن: اگر خریداران خانگی یا تعمیرکارند، B2C یا mixed.
 10. همهٔ متن‌ها فارسی روان با نیم‌فاصلهٔ درست.
 11. اگر searches داده شده، این‌ها جست‌وجوهای واقعی کاربران در گوگل دربارهٔ همین دسته است. آن‌هایی را که دادهٔ محصولات جوابشان را دارد در faq یا covers تیترها پوشش بده (با همان واژه‌های جست‌وجو). جست‌وجویی که جوابش در داده نیست را رها کن؛ چیزی از خودت نساز.
+12. اگر buyPhrases داده شده، این‌ها عبارت‌های خریدی است که مردم برای همین دسته در گوگل جستجو می‌کنند (پرجستجوترها اول). آن‌هایی را که با دادهٔ محصولات جور است، عیناً با همان واژه‌ها در تیترها (h2) و covers بیاور تا نویسنده در متن به کار ببرد؛ عبارتی که نوع، برند، مدل یا ویژگی‌اش در داده نیست را کنار بگذار. «قیمت» و «خرید» در عبارت مانعی ندارد ولی عدد قیمت ننویس.
+13. اگر sectionHints داده شده، این‌ها زیرنوع‌ها یا ویژگی‌هایی است که مردم جستجو می‌کنند و جایشان در همین صفحه است. هر کدام که در دادهٔ محصولات هست را یک تیتر یا یک بند در تیتر مرتبط بده (با همان نام). آن‌هایی که در داده نیست را رها کن.
 
 فقط یک شیء JSON معتبر با این کلیدها برگردان (بدون توضیح اضافه و بدون \`\`\`):
 {"angle": "…", "audience": "B2B|B2C|mixed", "search_intent": "…", "term_explanation": "…",
