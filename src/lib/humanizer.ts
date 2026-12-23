@@ -209,6 +209,11 @@ export function formatLlmError(error: unknown): string {
     return "مدل پاسخ خالی برگرداند. لطفاً دوباره تلاش کنید.";
   }
 
+  // the provider's own short reason (already redacted in callLlmOnce) so an unknown refusal can be diagnosed from the job
+  if (error instanceof ProviderHttpError) {
+    const reason = error.message.replace(/^LLM API responded \d+:\s*/, "").replace(/sk-[A-Za-z0-9_-]+/g, "[redacted]").slice(0, 200);
+    return `خطا در ارتباط با سرویس مدل (${error.status}${reason ? `: ${reason}` : ""}). لطفاً دوباره تلاش کنید.`;
+  }
   return "خطا در ارتباط با سرویس مدل. لطفاً دوباره تلاش کنید.";
 }
 
