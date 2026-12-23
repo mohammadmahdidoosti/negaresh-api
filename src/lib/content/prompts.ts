@@ -288,16 +288,18 @@ export interface FactFinding {
  * A cheap second reader: compares the guide with the counted catalog and the confirmed terms and lists only clear
  * contradictions or claims the data cannot support. Its findings go into the one repair call.
  */
-export function factCheckMessages(input: { name: string; catalog: string; terms: Array<{ term: string; definition: string }>; text: string }) {
+export function factCheckMessages(input: { name: string; catalog: string; terms: Array<{ term: string; definition: string }>; text: string; productNames?: string[] }) {
   const system = `تو بازبین دقت فنی محتوای فروشگاه «کاروان صنعت» هستی. یک «برگهٔ کاتالوگ» (شمارش‌شده از همهٔ محصولات دسته «${input.name}»)، اصطلاحات تأییدشده و متن راهنمای صفحه به تو داده می‌شود.
 فقط این‌ها را پیدا کن:
 1. جمله‌ای که با کاتالوگ تناقض دارد: سایز یا مقداری که به خانواده/سری اشتباه نسبت داده شده، مقایسهٔ سری‌ها یا برندها که عددهای کاتالوگ خلافش را نشان می‌دهد، تعداد یا تنوعی که با کاتالوگ نمی‌خواند، جدولی که با متن خودش یا با کاتالوگ نمی‌خواند.
 2. تعریف یک اصطلاح تأییدشده که با تعریف داده‌شده فرق دارد.
 3. ادعای فنی مشخص و قطعی که نه از کاتالوگ برمی‌آید و نه دانش عمومی و قطعی این حوزه است (مثلاً عدد عملکرد، طول عمر، استاندارد یا گواهی برای محصول).
 4. تکرار: نکته‌ای که در دو بخش مختلف تقریباً با همان محتوا آمده است (quote از تکرار دوم؛ problem بگوید با کدام بخش تکراری است و حذف یا ادغام شود).
+نام محصولات دسته هم منبع معتبر است: مدل، برند، سایز، ولتاژ یا عددی که در نام یکی از محصولات آمده پشتوانه دارد و ایراد نیست، حتی اگر در برگهٔ کاتالوگ نیامده باشد.
 دانش فنی عمومی و درست (طرز کار، کاربرد، نکتهٔ نصب) را ایراد نگیر. سلیقهٔ نگارشی، طول و سئو را ایراد نگیر. اگر مطمئن نیستی، ایراد نگیر.
 خروجی فقط یک آرایهٔ JSON (بدون توضیح و بدون \`\`\`): [{"quote": "عین بخشی از جملهٔ متن، حداکثر ۲۰ کلمه", "problem": "ایراد و شکل درست در یک جملهٔ کوتاه"}]. اگر ایرادی نیست: []`;
-  const user = `برگهٔ کاتالوگ:\n${input.catalog}\n\nاصطلاحات تأییدشده:\n${input.terms.map(t => `- ${t.term}: ${t.definition}`).join('\n') || '—'}\n\nمتن راهنما:\n${input.text}`;
+  const names = (input.productNames ?? []).slice(0, 200).map(n => n.slice(0, 120));
+  const user = `برگهٔ کاتالوگ:\n${input.catalog}\n\n${names.length ? `نام محصولات دسته (${names.length}):\n${names.map(n => `- ${n}`).join('\n')}\n\n` : ''}اصطلاحات تأییدشده:\n${input.terms.map(t => `- ${t.term}: ${t.definition}`).join('\n') || '—'}\n\nمتن راهنما:\n${input.text}`;
   return [
     { role: 'system' as const, content: system },
     { role: 'user' as const, content: user },

@@ -82,3 +82,11 @@ test("claims the checker still flags are cut by code: row, list item or sentence
   assert.match(r.below, /## برنج قهوه‌ای درجه یک/);
   assert.equal(r.removedQuotes.length, 3);
 });
+
+test("the catalog checker sees the product names, so a real model in a title is not flagged", async () => {
+  const { factCheckMessages } = await jiti.import("../src/lib/content/prompts.ts");
+  const m = factCheckMessages({ name: "تایمر راه پله", catalog: "شمارش از همهٔ ۱۸ محصول", terms: [], text: "مدل PFSS-18E", productNames: ["تایمر راه پله مدل PFSS-18E، ولتاژ 220 پارس فانال"] });
+  assert.match(m[0].content, /نام محصولات دسته هم منبع معتبر است/);
+  assert.match(m[1].content, /PFSS-18E، ولتاژ 220/);
+  assert.doesNotMatch(factCheckMessages({ name: "x", catalog: "c", terms: [], text: "t" })[1].content, /نام محصولات دسته/);
+});

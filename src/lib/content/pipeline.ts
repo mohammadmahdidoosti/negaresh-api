@@ -579,7 +579,7 @@ async function runCategoryContentInner(
   // ---------- 3a. fact check of the draft against the catalog (cheap model, one call) ----------
   let factCheck: ContentResult['factCheck'];
   const checkFacts = async (text: string): Promise<FactFinding[]> => {
-    const raw = await generateText(factCheckMessages({ name: cat.name, catalog: catalog!, terms, text }), {
+    const raw = await generateText(factCheckMessages({ name: cat.name, catalog: catalog!, terms, text, productNames: allNames }), {
       model: factModel, maxTokens: 3000, temperature: 0, stage: 'content-factcheck', useFallback: false, ...caps(),
     }, ctx);
     return parseFactFindings(raw);
