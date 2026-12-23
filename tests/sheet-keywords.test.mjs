@@ -104,3 +104,11 @@ test("after a cut, the next sentence does not start with a connective that leane
   const r = cutUnsupported({ above: "", below: "مدل موبایلی برای گوشی ساخته شده با ابعاد ۳۰ سانتی. پس اگر با گوشی عکاسی می‌کنید، مدل موبایلی مناسب است." }, ["مدل موبایلی برای گوشی ساخته شده با ابعاد ۳۰"]);
   assert.equal(r.below, "اگر با گوشی عکاسی می‌کنید، مدل موبایلی مناسب است.");
 });
+
+test("the store snapshot keeps id, decoded slug, parent and count of every category", async () => {
+  const { snapshotOf } = await jiti.import("../src/lib/content/storeSnapshot.ts");
+  const s = snapshotOf([{ id: 5, name: "زانو", slug: encodeURIComponent("زانو"), parent: 0, count: 12 }, { id: 6, name: "خالی", slug: "x", parent: 5, count: 0 }], "t");
+  assert.deepEqual(s.rows[0], [5, "زانو", "زانو", 0, 12]);
+  assert.equal(s.total, 2);
+  assert.equal(s.withProducts, 1);
+});

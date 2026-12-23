@@ -18,7 +18,7 @@ const LAST_KEY = 'daily:last';
 const REPORT_KEY = 'daily:report';
 export const DAILY_LABEL = 'روزانه';
 
-interface WpTerm {
+export interface WpTerm {
   id: number;
   name: string;
   slug: string;
@@ -29,7 +29,7 @@ interface WpTerm {
 const decode = (s: string) =>
   s.replace(/&amp;/g, '&').replace(/&#8211;/g, '–').replace(/&#8220;|&#8221;/g, '"').replace(/&quot;/g, '"').replace(/&#039;|&#8217;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 
-async function allTerms(): Promise<WpTerm[]> {
+export async function allTerms(): Promise<WpTerm[]> {
   const out: WpTerm[] = [];
   for (let page = 1; page <= 400; page++) {
     const r = await wpGet<WpTerm[]>(`/wp-json/wp/v2/product_cat?per_page=100&page=${page}&orderby=id&_fields=id,name,slug,parent,count`);
