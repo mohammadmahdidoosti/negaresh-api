@@ -18,6 +18,11 @@ export const SITE_SUFFIX = ' | کاروان صنعت';
  * what buyers search for, and the product list on the page shows prices (store owner, 2026-10-29).
  */
 export const META_BANNED = /(تخفیف|ارزان|بهترین|برترین|بزرگ[\u200c ]?ترین|ارسال\s*رایگان|اورجینال|۱۰۰٪|100%|صد\s*درصد|گارانتی|ضمانت|تضمین|اصالت)/;
+/**
+ * Owner's business rules: requests go to partner technicians, so no agency/official claims, no «our workshop/fleet»,
+ * and no same-day or instant delivery promises.
+ */
+export const META_BANNED_BUSINESS = /(نمایندگی|(?<![\u0600-\u06FF])مجاز(?![\u0600-\u06FF])|(?<![\u0600-\u06FF])رسمی(?![\u0600-\u06FF])|همان[\u200c ]?روز|(?:ارسال|تحویل)\s*(?:فوری|سریع)|کارگاه\s*ما(?![\u0600-\u06FF])|ناوگان\s*ما(?![\u0600-\u06FF]))/u;
 /** Search words buyers use; a title or description with one of them is preferred. */
 const BUYER_WORDS = /(خرید|قیمت)/;
 
@@ -43,7 +48,7 @@ export function titleProblems(t: string, name: string): string[] {
   if (t.length > TITLE_MAX) out.push(`بیش از ${TITLE_MAX} نویسه`);
   if (t.length < TITLE_MIN) out.push(`کمتر از ${TITLE_MIN} نویسه`);
   if (!nk(t).startsWith(nk(name))) out.push('با نام دسته شروع نمی‌شود');
-  if (META_BANNED.test(t)) out.push('کلمهٔ ممنوع');
+  if (META_BANNED.test(t) || META_BANNED_BUSINESS.test(t)) out.push('کلمهٔ ممنوع');
   return out;
 }
 
@@ -52,8 +57,38 @@ export function descProblems(d: string, name: string): string[] {
   if (d.length > DESC_MAX) out.push(`بیش از ${DESC_MAX} نویسه`);
   if (d.length < DESC_MIN) out.push(`کمتر از ${DESC_MIN} نویسه`);
   if (!nk(d).includes(nk(name))) out.push('نام دسته را ندارد');
-  if (META_BANNED.test(d)) out.push('کلمهٔ ممنوع');
+  if (META_BANNED.test(d) || META_BANNED_BUSINESS.test(d)) out.push('کلمهٔ ممنوع');
   return out;
+}
+
+/**
+ * What a title or description may claim: the category's own words, its product names and the checked facts.
+ * The page text goes through the fact check; the meta is written afterwards, so it is checked here by code.
+ */
+export interface MetaSupport {
+  /** Category name, path, synonyms, product names, checked facts, buyer phrases. */
+  corpus: string;
+  /** Every brand the store knows; one named in the meta must appear in this category's corpus. */
+  brands: string[];
+}
+
+const numbersIn = (s: string) => new Set([...toLatin(s).matchAll(/\d+(?:[.\/]\d+)?/g)].map(m => m[0].replace(/^0+(?=\d)/, '')));
+const latinIn = (s: string) => [...s.matchAll(/[A-Za-z][A-Za-z0-9+\-]*[A-Za-z0-9+]|[A-Za-z]{2,}/g)].map(m => m[0].toLowerCase());
+
+/** Numbers, Latin model or brand words, and store brands in the text that the catalog does not back. */
+export function unsupportedClaims(text: string, support: MetaSupport): string[] {
+  const corpus = ` ${nk(support.corpus).toLowerCase()} `;
+  const nums = numbersIn(support.corpus);
+  const out: string[] = [];
+  for (const n of numbersIn(text)) if (!nums.has(n)) out.push(n);
+  for (const w of latinIn(text)) if (!corpus.includes(w)) out.push(w);
+  const padded = ` ${nk(text).toLowerCase()} `;
+  for (const b of support.brands) {
+    const k = nk(b).toLowerCase().trim();
+    if (k.length < 3 || /^[a-z0-9+\-\s]+$/.test(k)) continue; // Latin brands are covered above
+    if (padded.includes(` ${k} `) && !corpus.includes(` ${k} `)) out.push(b);
+  }
+  return [...new Set(out)];
 }
 
 /** The site name at the end when it fits (and the title does not already carry it). */
@@ -125,25 +160,37 @@ export interface MetaChoice {
   description: string;
   source: { title: 'model' | 'fallback'; description: 'model' | 'fallback' };
   candidates: number;
+  /** Candidates dropped because they claimed something the catalog does not back, with what was unsupported. */
+  unsupported?: { text: string; claims: string[] }[];
 }
 
-export function chooseMeta(input: { titles: string[]; descriptions: string[]; name: string; brands: string[]; fact?: string; titleTerms?: string[] }): MetaChoice {
+export function chooseMeta(input: { titles: string[]; descriptions: string[]; name: string; brands: string[]; fact?: string; titleTerms?: string[]; support?: MetaSupport }): MetaChoice {
   const tTerms = input.titleTerms?.length ? input.titleTerms : input.brands;
+  const unsupported: { text: string; claims: string[] }[] = [];
+  const backed = (t: string) => {
+    if (!input.support) return true;
+    const claims = unsupportedClaims(t, input.support);
+    if (claims.length) unsupported.push({ text: t, claims });
+    return claims.length === 0;
+  };
   const titles = input.titles
     .map(clean)
     .map(stripSiteName)
     .map(t => (t.length <= TITLE_MAX ? withSuffix(t) : t))
     .filter(t => titleProblems(t, input.name).length === 0)
+    .filter(backed)
     .sort((a, b) => titleScore(b, tTerms) - titleScore(a, tTerms));
   const descs = input.descriptions
     .map(clean)
     .filter(d => descProblems(d, input.name).length === 0)
+    .filter(backed)
     .sort((a, b) => descScore(b, input.brands) - descScore(a, input.brands));
   return {
     title: titles[0] ?? fallbackTitle(input.name, tTerms),
     description: descs[0] ?? fallbackDescription(input.name, input.brands, input.fact),
     source: { title: titles[0] ? 'model' : 'fallback', description: descs[0] ? 'model' : 'fallback' },
     candidates: input.titles.length + input.descriptions.length,
+    ...(unsupported.length ? { unsupported: unsupported.slice(0, 6) } : {}),
   };
 }
 

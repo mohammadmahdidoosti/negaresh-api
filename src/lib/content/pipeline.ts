@@ -801,10 +801,19 @@ async function runCategoryContentInner(
       brands: metaBrands,
       fact: facts[0]?.fact,
       ...(hubTypes.length ? { titleTerms: hubTypes } : {}),
+      // the meta is written after the fact check: what it may claim is checked by code against the catalog
+      ...(process.env.CONTENT_META_FACTCHECK !== 'off'
+        ? {
+            support: {
+              corpus: [cat.name, path, cat.synonyms ?? '', ...facts.map(f => f.fact), ...hubTypes, ...metaBrands, ...(sheet?.buy ?? []), ...twins, ...allNames.slice(0, 5000)].join('\n'),
+              brands: allKnownBrands(),
+            },
+          }
+        : {}),
     });
     content.metaTitle = spell(choice.title);
     content.metaDescription = spell(choice.description);
-    meta = { ran: true, source: choice.source, candidates: choice.candidates };
+    meta = { ran: true, source: choice.source, candidates: choice.candidates, ...(choice.unsupported ? { unsupported: choice.unsupported } : {}) };
   }
   // the exact category name must stand in the text above the list; when the model still paraphrased it, add one plain sentence
   content.above = ensureNameAbove(content.above, cat.name);

@@ -92,3 +92,23 @@ test("sizes after «قیمت» in a title are not prices; money amounts are", as
   assert.equal(check("کنتاکتور | قیمت ۲٬۵۰۰٬۰۰۰"), "fail");
   assert.equal(check("کنتاکتور | قیمت 3 میلیون"), "fail");
 });
+
+test("meta claims are checked against the catalog: unknown numbers, Latin models and other store brands are dropped", async () => {
+  const { unsupportedClaims, META_BANNED_BUSINESS } = await jiti.import("../src/lib/content/meta.ts");
+  const support = {
+    corpus: "زانو\nلوله و اتصالات > زانو\nزانو ۹۰ درجه پلی رود سایز 110\nزانو 45 درجه تکاب اتصال PN16\nپلی رود\nتکاب اتصال",
+    brands: ["پلی رود", "تکاب اتصال", "گرین پایپ", "Wavin"],
+  };
+  assert.deepEqual(unsupportedClaims("زانو ۹۰ و ۴۵ درجه پلی رود در سایز ۱۱۰ با فشار PN16", support), []);
+  assert.deepEqual(unsupportedClaims("زانو ۱۶۰ میلی‌متر گرین پایپ و Wavin", support).sort(), ["160", "wavin", "گرین پایپ"].sort());
+  // chooseMeta falls back to the pattern when every model candidate claims something unsupported
+  const bad = "زانو گرین پایپ در سایزهای ۲۰ تا ۲۵۰ میلی‌متر و زاویه ۴۵ و ۹۰ درجه؛ راهنمای انتخاب جنس و اتصال، مشاورهٔ فنی و خرید از کاروان صنعت.";
+  const c = chooseMeta({ titles: ["زانو | خرید و قیمت روز گرین پایپ"], descriptions: [bad], name: "زانو", brands: ["پلی رود", "تکاب اتصال"], support });
+  assert.deepEqual(c.source, { title: "fallback", description: "fallback" });
+  assert.ok(c.unsupported?.length === 2);
+  assert.ok(!c.description.includes("گرین پایپ"));
+  // business rules
+  for (const t of ["نمایندگی رسمی پلی رود", "فروشنده مجاز", "ارسال فوری به تهران", "تحویل همان روز"]) assert.ok(META_BANNED_BUSINESS.test(t), t);
+  for (const t of ["زانو مجازی", "آبگرمکن فوری", "غیررسمی‌ها"]) assert.ok(!META_BANNED_BUSINESS.test(t), t);
+  assert.ok(descProblems("زانو از نمایندگی رسمی پلی رود " + "ب".repeat(100), "زانو").includes("کلمهٔ ممنوع"));
+});
