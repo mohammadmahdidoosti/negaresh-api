@@ -580,7 +580,7 @@ async function runCategoryContentInner(
   let factCheck: ContentResult['factCheck'];
   const checkFacts = async (text: string): Promise<FactFinding[]> => {
     const raw = await generateText(factCheckMessages({ name: cat.name, catalog: catalog!, terms, text, productNames: allNames }), {
-      model: factModel, maxTokens: 3000, temperature: 0, stage: 'content-factcheck', useFallback: false, ...caps(),
+      model: factModel, maxTokens: 6000, temperature: 0, stage: 'content-factcheck', useFallback: false, allowTruncated: true, ...caps(),
     }, ctx);
     return parseFactFindings(raw);
   };
@@ -818,6 +818,10 @@ async function runCategoryContentInner(
       detail: left.length ? left.map(f => `«${f.quote.slice(0, 80)}»: ${f.problem.slice(0, 120)}`).join(' | ') : (factCheck.findings.length ? `${factCheck.findings.length} ایراد پیدا و اصلاح شد` : undefined),
     });
     if (left.length && qa.level === 'pass') qa.level = 'warn';
+  } else if (factCheck && !factCheck.ran && process.env.CONTENT_FACTCHECK_REQUIRED !== 'off') {
+    // a catalog was there but the check did not run: the text is unchecked, so it must not publish by itself
+    qa.checks.push({ id: 'facts', level: 'fail', label: 'هم‌خوانی با کاتالوگ (بازبین دوم)', detail: 'بازبینی با کاتالوگ انجام نشد؛ دوباره بسازید.' });
+    qa.level = 'fail';
   }
   const qaDraftFull = runQa({ ...qaBase, above: content.above, below: draft!.below, metaTitle: content.metaTitle, metaDescription: content.metaDescription });
 

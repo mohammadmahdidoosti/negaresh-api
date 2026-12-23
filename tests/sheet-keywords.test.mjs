@@ -90,3 +90,11 @@ test("the catalog checker sees the product names, so a real model in a title is 
   assert.match(m[1].content, /PFSS-18E، ولتاژ 220/);
   assert.doesNotMatch(factCheckMessages({ name: "x", catalog: "c", terms: [], text: "t" })[1].content, /نام محصولات دسته/);
 });
+
+test("a checker answer cut by the length limit keeps its complete findings", async () => {
+  const { parseFactFindings } = await jiti.import("../src/lib/content/prompts.ts");
+  const cut = '[{"quote":"ولتاژ ۲۵۰ ولت","problem":"در کاتالوگ نیست"},{"quote":"IP20","problem":"بی‌پشتوانه"},{"quote":"نیمه';
+  assert.equal(parseFactFindings(cut).length, 2);
+  assert.equal(parseFactFindings('[{"quote":"a b c","problem":"x"}]').length, 1);
+  assert.deepEqual(parseFactFindings("هیچ"), []);
+});

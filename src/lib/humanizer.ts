@@ -381,7 +381,7 @@ async function callLlmOnce(
       );
     }
     const { content, finishReason } = await readSseStream(response.body, metadata => recordMetadata(ledgerId, metadata), signal);
-    if (finishReason === "length") throw new HumanizerError("پاسخ مدل به سقف طول رسید و کامل نشد. لطفاً متن را کوتاه تر کنید.");
+    if (finishReason === "length" && !options.allowTruncated) throw new HumanizerError("پاسخ مدل به سقف طول رسید و کامل نشد. لطفاً متن را کوتاه تر کنید.");
     if (!content.trim() && !options.allowEmpty) throw new Error("LLM API returned an empty response");
     // Do not normalize JSON or strip quotes in the transport layer.
     finishAttempt(ledgerId, "completed", Date.now() - startedAt);

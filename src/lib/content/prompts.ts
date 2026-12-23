@@ -308,10 +308,17 @@ export function factCheckMessages(input: { name: string; catalog: string; terms:
 
 export function parseFactFindings(raw: string): FactFinding[] {
   const start = raw.indexOf('[');
-  const end = raw.lastIndexOf(']');
-  if (start < 0 || end <= start) return [];
+  if (start < 0) return [];
+  let end = raw.lastIndexOf(']');
+  let body = end > start ? raw.slice(start, end + 1) : '';
+  // an output cut by the length limit: keep the complete objects before the cut
+  if (!body || !(() => { try { JSON.parse(body); return true; } catch { return false; } })()) {
+    end = raw.lastIndexOf('}');
+    if (end <= start) return [];
+    body = `${raw.slice(start, end + 1)}]`;
+  }
   try {
-    const arr = JSON.parse(raw.slice(start, end + 1)) as unknown;
+    const arr = JSON.parse(body) as unknown;
     if (!Array.isArray(arr)) return [];
     return arr
       .filter((x): x is FactFinding => !!x && typeof x === 'object' && typeof (x as FactFinding).quote === 'string' && typeof (x as FactFinding).problem === 'string')
