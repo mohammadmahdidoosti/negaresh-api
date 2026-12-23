@@ -922,6 +922,8 @@ export function cutUnsupported(d: { above: string; below: string }, quotes: stri
       if (k >= 0) {
         removed.push(squash(sentences[k]).slice(0, 160));
         sentences.splice(k, 1);
+        // the next sentence leaned on the removed one: drop its opening connective («پس اگر…» → «اگر…»)
+        if (sentences[k]) sentences[k] = sentences[k].replace(/^(?:پس|بنابراین|به همین دلیل|در نتیجه|همچنین|علاوه بر این|از این رو)[،,]?\s+/, '');
         lines[i] = sentences.join(' ');
         return lines.join('\n').replace(/\n{3,}/g, '\n\n');
       }

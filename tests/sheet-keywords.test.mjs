@@ -98,3 +98,9 @@ test("a checker answer cut by the length limit keeps its complete findings", asy
   assert.equal(parseFactFindings('[{"quote":"a b c","problem":"x"}]').length, 1);
   assert.deepEqual(parseFactFindings("هیچ"), []);
 });
+
+test("after a cut, the next sentence does not start with a connective that leaned on it", async () => {
+  const { cutUnsupported } = await jiti.import("../src/lib/content/pipeline.ts");
+  const r = cutUnsupported({ above: "", below: "مدل موبایلی برای گوشی ساخته شده با ابعاد ۳۰ سانتی. پس اگر با گوشی عکاسی می‌کنید، مدل موبایلی مناسب است." }, ["مدل موبایلی برای گوشی ساخته شده با ابعاد ۳۰"]);
+  assert.equal(r.below, "اگر با گوشی عکاسی می‌کنید، مدل موبایلی مناسب است.");
+});
