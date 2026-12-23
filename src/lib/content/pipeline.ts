@@ -61,6 +61,8 @@ export interface ContentRequest {
   humanizerGuards?: 'light' | 'strict';
   /** Reuse the brief and pre-humanize draft of a stored result (controlled humanizer comparisons). */
   reuseDraftFrom?: string;
+  /** Model that checks the draft against the catalog and makes the facts-only repair (default CONTENT_FACTCHECK_MODEL, else the brief model). */
+  factCheckModel?: string;
   /** Humanizer strictness (default CONTENT_HUMANIZER_QUALITY or 'precise'): 'readable' rewrites more freely. */
   humanizerQuality?: QualityLevel;
   /** Natural-writing rules in the draft prompt (default CONTENT_NATURAL_DRAFT=on|off, off). */
@@ -86,7 +88,7 @@ export interface ContentResult {
   models: { brief: string; draft: string; humanize: boolean; lengthScale?: number; humanizerWriter?: string; humanizerGuards?: string; humanizerQuality?: string; naturalDraft?: boolean; catalogFacts?: boolean; freeLength?: boolean };
   data: { twins?: string[]; productSample: number; productsRead?: number; brands: Array<{ brand: string; count: number }>; specs: Record<string, string[]>; catalog?: string; fingerprint?: CatalogFingerprint; siteError?: string };
   /** Draft compared with the catalog by a second reader; findings go into the repair call. */
-  factCheck?: { ran: boolean; findings: FactFinding[]; remaining: FactFinding[] };
+  factCheck?: { ran: boolean; findings: FactFinding[]; remaining: FactFinding[]; model?: string; secondRepair?: boolean; removed?: string[] };
   /** Keyword-sheet data used for this result (Phase 1); products are linked when publishing. */
   sheet?: { buy: number; questions: number; sections: number; products: Array<{ anchor: string; url: string }> };
   /** How the SEO title/description were chosen (separate meta step). */
@@ -362,6 +364,7 @@ async function runCategoryContentInner(
     throw new PipelineError(`مدل نگارش مجاز نیست. مجازها: ${DRAFT_MODELS().join(', ')}`, 400, 'invalid_model');
   }
   const briefModel = req.briefModel || DEFAULT_BRIEF_MODEL();
+  const factModel = req.factCheckModel || process.env.CONTENT_FACTCHECK_MODEL?.trim() || briefModel;
 
   // ---------- 1. data ----------
   const cat = findCategory(req.category);
@@ -577,7 +580,7 @@ async function runCategoryContentInner(
   let factCheck: ContentResult['factCheck'];
   const checkFacts = async (text: string): Promise<FactFinding[]> => {
     const raw = await generateText(factCheckMessages({ name: cat.name, catalog: catalog!, terms, text }), {
-      model: briefModel, maxTokens: 3000, temperature: 0, stage: 'content-factcheck', useFallback: false, ...caps(),
+      model: factModel, maxTokens: 3000, temperature: 0, stage: 'content-factcheck', useFallback: false, ...caps(),
     }, ctx);
     return parseFactFindings(raw);
   };
@@ -585,7 +588,7 @@ async function runCategoryContentInner(
     step('factcheck', 'مقایسهٔ پیش‌نویس با کاتالوگ');
     try {
       const findings = await checkFacts(`${draft!.above}\n\n${draft!.below}`);
-      factCheck = { ran: true, findings, remaining: findings };
+      factCheck = { ran: true, findings, remaining: findings, model: factModel };
     } catch (error) {
       ctx.signal?.throwIfAborted();
       factCheck = { ran: false, findings: [], remaining: [] };
@@ -662,6 +665,38 @@ async function runCategoryContentInner(
     } catch (error) {
       ctx.signal?.throwIfAborted();
       repair.problems.push(`اصلاح انجام نشد: ${error instanceof Error ? error.message.slice(0, 120) : ''}`);
+    }
+  }
+  // ---------- 3c. claims still unsupported after the repair: a facts-only repair by the checker, then cut what is left ----------
+  if (factCheck?.ran && factCheck.remaining.length && process.env.CONTENT_REPAIR !== 'off' && !reused) {
+    const fc = factCheck;
+    step('repair', `اصلاح دوم ${fc.remaining.length} جملهٔ ناهمخوان با کاتالوگ با ${factModel}`);
+    try {
+      const raw = await generateText(repairMessages(cat.name, draft!, [
+        `فقط این جمله‌ها را عوض کن و بقیهٔ متن را دست نزن. هر کدام را مطابق دادهٔ کاتالوگ درست کن؛ اگر کاتالوگ چیزی برایش ندارد، آن ادعا (عدد، مدل، سایز، برند یا کالا) را بردار:\n${fc.remaining.map(f => `   - «${f.quote}»: ${f.problem}`).join('\n')}`,
+      ]), { model: factModel, maxTokens, temperature: 0, stage: 'content-repair', useFallback: false, ...caps() }, ctx);
+      const fixed = parseDraft(raw);
+      fixed.below = normalizeHeadings(demoteH1(fixed.below));
+      fixed.metaTitle ||= draft!.metaTitle;
+      fixed.metaDescription ||= draft!.metaDescription;
+      if (fixed.above && fixed.below && countWords(fixed.below) >= countWords(draft!.below) * 0.8 && (draftZwnjHealthy(fixed) || !draftZwnjHealthy(draft!))) {
+        const left = await checkFacts(`${fixed.above}\n\n${fixed.below}`).catch(() => fc.remaining);
+        if (left.length < fc.remaining.length) {
+          draft = fixed;
+          fc.remaining = left;
+          fc.secondRepair = true;
+        }
+      }
+    } catch {
+      ctx.signal?.throwIfAborted();
+    }
+    if (fc.remaining.length) {
+      const cut = cutUnsupported(draft!, fc.remaining.map(f => f.quote));
+      if (cut.removed.length) {
+        draft = { ...draft!, above: cut.above, below: cut.below };
+        fc.removed = cut.removed;
+        fc.remaining = fc.remaining.filter(f => !cut.removedQuotes.includes(f.quote));
+      }
     }
   }
 
@@ -793,7 +828,7 @@ async function runCategoryContentInner(
     ...(req.label ? { label: req.label } : {}),
     promptVersion: PROMPT_VERSION,
     category: { id: cat.id, name: cat.name, path, level: cat.level, tier: effectiveTier, productCount, url: products.live?.link ?? null, flags: cat.flags },
-    models: { brief: briefModel, draft: draftModel, humanize: humanized.applied, lengthScale: scale, naturalDraft, catalogFacts, freeLength, ...(humanizerWriter ? { humanizerWriter } : {}), ...(humanized.applied ? { humanizerGuards: guardMode, humanizerQuality } : {}) },
+    models: { brief: briefModel, draft: draftModel, ...(factCheck?.ran ? { factCheck: factModel } : {}), humanize: humanized.applied, lengthScale: scale, naturalDraft, catalogFacts, freeLength, ...(humanizerWriter ? { humanizerWriter } : {}), ...(humanized.applied ? { humanizerGuards: guardMode, humanizerQuality } : {}) },
     data: { ...(twins.length ? { twins } : {}), productSample: products.names.length, productsRead: allNames.length, brands: products.brands, specs: products.specs, ...(catalog ? { catalog } : {}), ...(products.error ? {} : { fingerprint: fingerprintOf({ total: products.total, brands: products.brands, catalog: products.catalog }) }), ...(products.error ? { siteError: products.error } : {}) },
     ...(factCheck ? { factCheck } : {}),
     ...(sheet ? { sheet: { buy: sheet.buy.length, questions: sheet.questions.length, sections: sheet.sections.length, products: sheet.products } } : {}),
@@ -856,4 +891,49 @@ export function ensureTwinMention(below: string, twins: string[], ownName = ''):
   if (i < 0) return `${below.trim()}\n\n${sentence}\n`;
   lines[i] = `${lines[i].trimEnd()} ${sentence}`;
   return lines.join('\n');
+}
+
+const squash = (t: string) => t.replace(/\u200c/g, ' ').replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim();
+/**
+ * Remove what the checker still flags after the repairs: the table row, list item or sentence that holds the quote.
+ * Headings are never cut. Done by code, so nothing unsupported reaches the store even if a model keeps repeating it.
+ */
+export function cutUnsupported(d: { above: string; below: string }, quotes: string[]): { above: string; below: string; removed: string[]; removedQuotes: string[] } {
+  const removed: string[] = [];
+  const removedQuotes: string[] = [];
+  const cutIn = (text: string, quote: string): string | null => {
+    const q = squash(quote);
+    if (q.length < 8) return null;
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!squash(line).includes(q) || /^\s*#/.test(line)) continue;
+      if (/^\s*\|/.test(line) || /^\s*([-*+]|\d+[.)])\s/.test(line)) {
+        removed.push(squash(line).slice(0, 160));
+        lines.splice(i, 1);
+        return lines.join('\n');
+      }
+      const sentences = line.split(/(?<=[.!؟?])\s+/);
+      const k = sentences.findIndex(x => squash(x).includes(q));
+      if (k >= 0) {
+        removed.push(squash(sentences[k]).slice(0, 160));
+        sentences.splice(k, 1);
+        lines[i] = sentences.join(' ');
+        return lines.join('\n').replace(/\n{3,}/g, '\n\n');
+      }
+      // the quote runs across sentences: drop the whole paragraph
+      removed.push(squash(line).slice(0, 160));
+      lines.splice(i, 1);
+      return lines.join('\n').replace(/\n{3,}/g, '\n\n');
+    }
+    return null;
+  };
+  let { above, below } = d;
+  for (const quote of quotes) {
+    const b = cutIn(below, quote);
+    if (b !== null) { below = b; removedQuotes.push(quote); continue; }
+    const a = cutIn(above, quote);
+    if (a !== null) { above = a; removedQuotes.push(quote); }
+  }
+  return { above, below, removed, removedQuotes };
 }

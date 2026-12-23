@@ -1,6 +1,6 @@
 /**
  * POST /api/v1/content/jobs — queue category content generation (one job per category).
- *   body: { category?: string, categories?: string[], searches?: string[], autoSearches?: boolean, draftModel?, briefModel?, humanize?: boolean, force?: boolean, label?, lengthScale?: 0.4–1.5, humanizerWriter?, humanizerQuality?: simple|readable|precise|strict }
+ *   body: { category?: string, categories?: string[], searches?: string[], autoSearches?: boolean, draftModel?, briefModel?, factCheckModel?, humanize?: boolean, force?: boolean, label?, lengthScale?: 0.4–1.5, humanizerWriter?, humanizerQuality?: simple|readable|precise|strict }
  * GET  /api/v1/content/jobs — status of recent content jobs (without full results).
  * Poll each job at GET /api/v1/jobs/{id}.
  */
@@ -37,6 +37,7 @@ export async function POST(request: Request) {
   const base: Omit<ContentRequest, 'category'> = {
     ...(typeof body.draftModel === 'string' && body.draftModel ? { draftModel: body.draftModel } : {}),
     ...(typeof body.briefModel === 'string' && body.briefModel ? { briefModel: body.briefModel } : {}),
+    ...(typeof body.factCheckModel === 'string' && body.factCheckModel ? { factCheckModel: body.factCheckModel.slice(0, 80) } : {}),
     humanize: typeof body.humanize === 'boolean' ? body.humanize : defaultHumanize(),
     force: body.force === true,
     ...(Array.isArray(body.searches) ? { searches: (body.searches as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 20) } : {}),

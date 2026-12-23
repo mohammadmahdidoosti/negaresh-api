@@ -1,7 +1,7 @@
 /**
  * Bulk generation.
  * POST /api/v1/content/campaigns — body: { label?, categories?: string[], limit?: number, onlyMissing?: boolean (default true),
- *   maxUsd?: number, draftModel?, briefModel?, humanizerWriter?, humanize?: boolean, humanizerQuality? }
+ *   maxUsd?: number, draftModel?, briefModel?, factCheckModel?, humanizerWriter?, humanize?: boolean, humanizerQuality? }
  *   Without `categories`: every category with products, most products first.
  * GET  /api/v1/content/campaigns — all campaigns with progress, and the concurrency now.
  * PATCH /api/v1/content/campaigns — { concurrency: number | null }: categories at once, without a redeploy.
@@ -45,6 +45,7 @@ export async function POST(request: Request) {
       options: {
         ...(model(body.draftModel) ? { draftModel: model(body.draftModel) } : {}),
         ...(str(body.briefModel) ? { briefModel: str(body.briefModel) } : {}),
+        ...(str(body.factCheckModel) ? { factCheckModel: str(body.factCheckModel)!.slice(0, 80) } : {}),
         ...(model(body.humanizerWriter) ? { humanizerWriter: model(body.humanizerWriter) } : {}),
         humanize: typeof body.humanize === 'boolean' ? body.humanize : defaultHumanize(),
         ...(typeof body.naturalDraft === 'boolean' ? { naturalDraft: body.naturalDraft } : {}),

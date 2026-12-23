@@ -66,3 +66,19 @@ test("the shipped sheet data loads, in priority order, with term ids", async () 
   assert.ok(Array.isArray(b[0].buy));
   assert.throws(() => sheetBundle("../x"));
 });
+
+test("claims the checker still flags are cut by code: row, list item or sentence, never a heading", async () => {
+  const { cutUnsupported } = await jiti.import("../src/lib/content/pipeline.ts");
+  const d = {
+    above: "تایمر راه پله برای روشنایی است. مدل TM-C20E با ولتاژ ۲۵۰ ولت کار می‌کند. نصبش ساده است.",
+    below: "## انواع تایمر\n\n| برند | مدل | ولتاژ |\n|---|---|---|\n| سینوتایمر | TM-C20E | ۲۵۰ ولت AC |\n| برنا | LST | ۲۲۰ |\n\n- برنج قهوه‌ای درجه یک هاشمی هم هست\n- برنج طارم\n\n## برنج قهوه‌ای درجه یک\n\nمتن.",
+  };
+  const r = cutUnsupported(d, ["سینوتایمر | TM-C20E | ۲۵۰ ولت AC", "مدل TM-C20E با ولتاژ ۲۵۰ ولت", "برنج قهوه‌ای درجه یک", "جمله‌ای که نیست در متن"]);
+  assert.doesNotMatch(r.below, /سینوتایمر/);
+  assert.match(r.below, /برنا/);
+  assert.doesNotMatch(r.above, /۲۵۰/);
+  assert.match(r.above, /نصبش ساده است/);
+  assert.doesNotMatch(r.below, /- برنج قهوه‌ای/);
+  assert.match(r.below, /## برنج قهوه‌ای درجه یک/);
+  assert.equal(r.removedQuotes.length, 3);
+});

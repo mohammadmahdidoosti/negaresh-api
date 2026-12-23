@@ -34,6 +34,8 @@ export type CampaignStatus = 'running' | 'paused' | 'done' | 'canceled';
 export interface CampaignOptions {
   draftModel?: string;
   briefModel?: string;
+  /** Model that checks drafts against the catalog and makes the facts-only repair. */
+  factCheckModel?: string;
   humanizerWriter?: string;
   humanize?: boolean;
   humanizerQuality?: QualityLevel;
@@ -423,6 +425,7 @@ async function runOne(c: Campaign, categoryId: string): Promise<void> {
       label: c.label,
       ...(c.options.draftModel ? { draftModel: c.options.draftModel } : {}),
       ...(c.options.briefModel ? { briefModel: c.options.briefModel } : {}),
+      ...(c.options.factCheckModel ? { factCheckModel: c.options.factCheckModel } : {}),
       ...(c.options.humanizerWriter ? { humanizerWriter: c.options.humanizerWriter } : {}),
       ...(c.options.humanizerQuality ? { humanizerQuality: c.options.humanizerQuality } : {}),
       ...(typeof c.options.naturalDraft === 'boolean' ? { naturalDraft: c.options.naturalDraft } : {}),
