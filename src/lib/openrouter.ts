@@ -3,7 +3,7 @@ export interface ModelCapabilities {
   id: string;
   supported_parameters: string[];
   context_length?: number;
-  top_provider?: { max_completion_tokens?: number | null };
+  top_provider?: { max_completion_tokens?: number | null; context_length?: number | null };
   reasoning?: { mandatory?: boolean; supported_efforts?: string[] };
 }
 let catalog: { expires: number; models: ModelCapabilities[] } | undefined;
@@ -37,8 +37,13 @@ export function supportedSampling(capabilities: ModelCapabilities, temperature: 
 
 /** UTF-8 bytes are a conservative admission estimate, not a model tokenizer. */
 export function validateModelCapacity(capabilities: ModelCapabilities, inputBytes: number, outputTokens: number) {
+  // top_provider is one endpoint (often the cheapest, with the smallest caps), not the model. When the model's own
+  // context is wider than that endpoint's, other providers serve it with larger limits and OpenRouter routes by
+  // max_tokens, so its output cap does not refuse the request (DeepSeek V4.1 Flash 1214: 1M model, 131k/4096 endpoint).
   const outputLimit = capabilities.top_provider?.max_completion_tokens;
-  if (typeof outputLimit === 'number' && outputLimit > 0 && outputTokens > outputLimit) {
+  const endpointContext = capabilities.top_provider?.context_length;
+  const widerElsewhere = typeof endpointContext === 'number' && typeof capabilities.context_length === 'number' && capabilities.context_length > endpointContext;
+  if (typeof outputLimit === 'number' && outputLimit > 0 && outputTokens > outputLimit && !widerElsewhere) {
     throw new Error('سقف خروجی مدل برای این طول مقاله کافی نیست؛ مدل با ظرفیت خروجی بیشتر انتخاب کنید.');
   }
   if (typeof capabilities.context_length === 'number' && capabilities.context_length > 0 && inputBytes + outputTokens > capabilities.context_length) {
