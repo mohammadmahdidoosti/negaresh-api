@@ -12,6 +12,9 @@
 import { categoryByWpId, getCategory } from './taxonomy';
 import { storeBaseUrl } from './site';
 import { kv } from './store';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { join } from 'node:path';
 
 export interface SheetKeywords {
   buy: string[];
@@ -121,4 +124,17 @@ export async function sheetKeywordCategories(): Promise<string[]> {
   const c = await kv();
   if (!c) return [];
   return c.sMembers(INDEX);
+}
+
+/** Sheet data shipped with the app (data/sheet-keywords-<set>.json.gz), in order of priority. */
+const DATA = process.env.CONTENT_DATA_DIR || join(process.cwd(), 'data');
+const bundles = new Map<string, Array<Record<string, unknown>>>();
+export function sheetBundle(set: string): Array<Record<string, unknown>> {
+  if (!/^[a-z0-9-]{1,20}$/.test(set)) throw new Error('نام مجموعه نامعتبر است.');
+  let b = bundles.get(set);
+  if (!b) {
+    b = JSON.parse(gunzipSync(readFileSync(join(DATA, `sheet-keywords-${set}.json.gz`))).toString('utf8')) as Array<Record<string, unknown>>;
+    bundles.set(set, b);
+  }
+  return b;
 }

@@ -57,3 +57,12 @@ test("brief and meta prompts carry the sheet's purchase searches", () => {
   assert.match(m[1].content, /قیمت زانو پلیکا/);
   assert.doesNotMatch(metaMessages({ name: "زانو", path: "x", above: "y", brands: [], facts: [], families: [] })[0].content, /عبارت‌های خرید پرجستجو/);
 });
+
+test("the shipped sheet data loads, in priority order, with term ids", async () => {
+  const { sheetBundle } = await jiti.import("../src/lib/content/sheetKeywords.ts");
+  const b = sheetBundle("p1");
+  assert.ok(b.length > 20000);
+  assert.ok(Number.isInteger(b[0].wpTermId));
+  assert.ok(Array.isArray(b[0].buy));
+  assert.throws(() => sheetBundle("../x"));
+});
