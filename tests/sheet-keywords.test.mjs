@@ -123,3 +123,12 @@ test("the taxonomy snapshot uses store term ids for rows and parents", async () 
   const wp = wpTermIdOf(cat.id);
   if (wp) assert.ok(s.rows.some(r => r[0] === wp && r[1] === cat.name));
 });
+
+test("sitemap URLs mark the indexable rows; URLs no row matches are counted", async () => {
+  const { markIndexable, slugOfUrl } = await jiti.import("../src/lib/content/storeSnapshot.ts");
+  assert.equal(slugOfUrl("https://caravansanat.com/product-category/%D8%B2%D8%A7%D9%86%D9%88/"), "زانو");
+  const s = markIndexable({ at: "t", total: 2, withProducts: 2, rows: [[1, "زانو", "زانو", 0, 9], [2, "سه راهی", "سه-راهی", 0, 1]] }, new Set(["زانو", "تبدیل"]));
+  assert.equal(s.rows[0][5], 1);
+  assert.equal(s.rows[1][5], 0);
+  assert.equal(s.sitemap.unmatched, 1);
+});

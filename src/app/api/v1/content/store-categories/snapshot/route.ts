@@ -1,6 +1,6 @@
 /**
  * GET /api/v1/content/store-categories/snapshot — the stored list of the store's product categories:
- * { at, total, withProducts, rows: [[termId, name, slug, parentTermId, productCount], …] }.
+ * { at, source, total, withProducts, sitemap, rows: [[termId, name, slug, parentTermId, productCount, inSitemap], …] }.
  * Public on purpose: these are the facts every category page shows. It serves the stored copy only (taken by an
  * authenticated POST to /api/v1/content/store-categories) and never calls the store, so it cannot be used to load it.
  */
