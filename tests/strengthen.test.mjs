@@ -150,3 +150,14 @@ test("links refresh workers", async () => {
   assert.equal(relinkWorkers(12, "4"), 12);
   assert.equal(relinkWorkers(40), 16);
 });
+
+test("sibling links: neighbours on both sides, wrapping, every sibling linked", async () => {
+  const { neighbours } = await jiti.import("../src/lib/content/links.ts");
+  const L = ["a", "b", "c", "d", "e", "f", "g"].map(id => ({ id }));
+  assert.deepEqual(neighbours(L, "d", 4).map(x => x.id), ["e", "c", "f", "b"]);
+  assert.deepEqual(neighbours(L, "a", 4).map(x => x.id), ["b", "g", "c", "f"]);
+  assert.deepEqual(neighbours(L.slice(0, 3), "b", 4).map(x => x.id), ["c", "a"]);
+  assert.deepEqual(neighbours([{ id: "x" }], "x", 4), []);
+  const inbound = {}; for (const c of L) for (const t of neighbours(L, c.id, 4)) inbound[t.id] = (inbound[t.id] ?? 0) + 1;
+  assert.ok(L.every(c => inbound[c.id] === 4));
+});

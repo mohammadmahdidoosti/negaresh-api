@@ -11,7 +11,7 @@
  * as new categories are published.
  */
 import { storeBaseUrl } from './site';
-import { ancestors, childrenOf, getCategory, norm, searchCategories, siblingsOf, type Category } from './taxonomy';
+import { ancestors, childrenOf, getCategory, norm, searchCategories, type Category } from './taxonomy';
 
 export interface LinkTarget {
   id: string;
@@ -150,7 +150,7 @@ export function applyLinks(markdown: string, links: PlannedLink[]): string {
   return lines.join('\n');
 }
 
-/** Related categories for a page: parent, main subcategories, nearest siblings. */
+/** Related categories for a page: parent, main subcategories, the siblings next to it. */
 export function structuralLinks(selfId: string, opts: { children?: number; siblings?: number } = {}): { parent?: LinkTarget; children: LinkTarget[]; siblings: LinkTarget[] } {
   const self = getCategory(selfId);
   if (!self) return { children: [], siblings: [] };
@@ -159,6 +159,26 @@ export function structuralLinks(selfId: string, opts: { children?: number; sibli
   return {
     ...(parent ? { parent: toTarget(parent) } : {}),
     children: childrenOf(self).slice(0, opts.children ?? 8).map(toTarget),
-    siblings: siblingsOf(self).slice(0, opts.siblings ?? 4).map(toTarget),
+    siblings: neighbours(self.parent ? childrenOf(getCategory(self.parent)!) : [], self.id, opts.siblings ?? 4).map(toTarget),
   };
+}
+
+/**
+ * The siblings next to a category in its parent's list (by products), half before and half after, wrapping round.
+ * Every child then links to its neighbours and is linked from them, so no sibling is left without a link (the old
+ * «first four» sent every sibling link to the same big categories). Pure.
+ */
+export function neighbours<T extends { id: string }>(list: T[], selfId: string, n: number): T[] {
+  const i = list.findIndex(c => c.id === selfId);
+  const others = list.length - (i < 0 ? 0 : 1);
+  if (i < 0 || n <= 0 || others <= 0) return i < 0 ? list.slice(0, n) : [];
+  const out: T[] = [];
+  for (let k = 1; out.length < Math.min(n, others); k++) {
+    const after = list[(i + k) % list.length];
+    if (after.id !== selfId && !out.includes(after)) out.push(after);
+    if (out.length >= Math.min(n, others)) break;
+    const before = list[(i - k + list.length * k) % list.length];
+    if (before.id !== selfId && !out.includes(before)) out.push(before);
+  }
+  return out;
 }
