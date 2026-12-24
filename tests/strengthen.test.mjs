@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createJiti } from "jiti";
+
+const jiti = createJiti(import.meta.url, { tryNative: false, alias: { "@": new URL("../src", import.meta.url).pathname } });
+const { storeGuideMarkdown, findGaps, hasGaps, covered, mergeAdditions, parseAdditions, unionSheets, mergedSources } = await jiti.import("../src/lib/content/strengthen.ts");
+
+test("the store's description HTML becomes the pipeline's Markdown; published link blocks are dropped", () => {
+  const html = `<div class="term-description"><div><h2>راهنمای خرید <strong>پمپ آب</strong></h2>
+<p>برای انتخاب <a href="https://caravansanat.com/product-category/x/">پمپ آب</a> به &nbsp;دبی نگاه کنید.</p>
+<ul><li>دبی</li><li><b>ارتفاع</b> پمپاژ</li></ul>
+<table><tr><th>نوع</th><th>کاربرد</th></tr><tr><td>محیطی</td><td>خانگی</td></tr></table>
+<h3>کالاهای پرجستجو در این دسته</h3><ul><li><a href="u">پمپ ۱ اسب</a></li></ul>
+<h3>دسته‌های مرتبط</h3><ul><li><a href="v">پمپ</a></li></ul><!-- negaresh:related --></div></div>`;
+  const md = storeGuideMarkdown(html);
+  assert.ok(md.startsWith("## راهنمای خرید پمپ آب"), md);
+  assert.ok(md.includes("برای انتخاب پمپ آب به دبی نگاه کنید."));
+  assert.ok(md.includes("- **ارتفاع** پمپاژ"));
+  assert.ok(md.includes("| نوع | کاربرد |") && md.includes("| محیطی | خانگی |"));
+  assert.ok(!md.includes("کالاهای پرجستجو") && !md.includes("دسته‌های مرتبط") && !md.includes("href"));
+});
+
+test("gaps: sheet items the text already answers are left out; new types and brands are found", () => {
+  const above = "پمپ آب خانگی برای افزایش فشار آب ساختمان به کار می‌رود و انواع آن در لیست زیر آمده است تا با توجه به نیاز ساختمان انتخاب کنید و بدون دردسر نصب شود.";
+  const below = "## انتخاب پمپ آب\n\nدبی و ارتفاع پمپاژ مهم است. برند پمپیران رایج است.\n\n## سوالات متداول\n\n### پمپ آب خانگی چند اسب باشد؟\n\nبسته به طبقات.";
+  assert.equal(covered("پمپ آب خانگی چند اسب باشد", below), true);
+  assert.equal(covered("پمپ آب طبقاتی چیست", below), false);
+  const g = findGaps({
+    above, below,
+    sheet: { buy: [], questions: ["پمپ آب خانگی چند اسب باشد", "پمپ آب طبقاتی چیست"], sections: ["انتخاب پمپ آب", "نصب پمپ آب"], products: [], at: "" },
+    types: [{ name: "پمپ طبقاتی", count: 12 }, { name: "پمپ تک", count: 1 }],
+    brands: [{ brand: "پمپیران", count: 30 }, { brand: "لئو", count: 9 }],
+  });
+  assert.deepEqual(g.questions, ["پمپ آب طبقاتی چیست"]);
+  assert.deepEqual(g.sections, ["نصب پمپ آب"]);
+  assert.deepEqual(g.types, ["پمپ طبقاتی (12)"]);
+  assert.deepEqual(g.brands, ["لئو"]);
+  assert.equal(g.needAbove, false);
+  assert.equal(hasGaps(g), true);
+  assert.equal(hasGaps({ questions: [], sections: [], types: [], brands: [], needAbove: false }), false);
+});
+
+test("additions: sections go before the FAQ, questions join it; without a FAQ one is opened at the end", () => {
+  const below = "## مقدمه\n\nمتن.\n\n## سوالات متداول دربارهٔ پمپ\n\n### سؤال قدیمی؟\n\nجواب.\n\n## خرید از کاروان صنعت\n\nدعوت.";
+  const add = parseAdditions("===ABOVE===\nخالی بگذار.\n===SECTIONS===\n## نصب پمپ\n\nنکته.\n===FAQ===\n### پمپ طبقاتی چیست؟\n\nپاسخ.\n===END===");
+  assert.equal(add.above, "");
+  const md = mergeAdditions(below, add, "پمپ");
+  assert.ok(md.indexOf("## نصب پمپ") < md.indexOf("## سوالات متداول"));
+  assert.ok(md.indexOf("### پمپ طبقاتی چیست؟") > md.indexOf("### سؤال قدیمی؟"));
+  assert.ok(md.indexOf("### پمپ طبقاتی چیست؟") < md.indexOf("## خرید از کاروان صنعت"));
+  const md2 = mergeAdditions("## الف\n\nمتن.", { sections: "", faq: "### سؤال؟\n\nپاسخ." }, "پمپ");
+  assert.ok(md2.endsWith("## سوالات متداول دربارهٔ پمپ\n\n### سؤال؟\n\nپاسخ."));
+  // nothing to add: the text is unchanged
+  assert.equal(mergeAdditions(below, { sections: "", faq: "" }, "پمپ"), below);
+});
+
+test("sheets of merged categories join the survivor's, own items first and without repeats", () => {
+  const own = { buy: ["قیمت پمپ"], questions: ["پمپ چیست"], sections: [], products: [{ anchor: "a", url: "https://x/1" }], at: "t" };
+  const other = { buy: ["قیمت پمپ", "خرید پمپ"], questions: ["پمپ  چیست", "پمپ چند اسب"], sections: ["نصب"], products: [{ anchor: "b", url: "https://x/1" }, { anchor: "c", url: "https://x/2" }], at: "u" };
+  const u = unionSheets(own, [other, null]);
+  assert.deepEqual(u.buy, ["قیمت پمپ", "خرید پمپ"]);
+  assert.deepEqual(u.questions, ["پمپ چیست", "پمپ چند اسب"]);
+  assert.deepEqual(u.products.map(p => p.anchor), ["a", "c"]);
+  assert.equal(unionSheets(null, [null]), null);
+  // the merge map shipped with the app: 50695 «لوازم تحریر» went into 29278
+  assert.ok(mergedSources(29278).includes(50695));
+  assert.deepEqual(mergedSources(undefined), []);
+});

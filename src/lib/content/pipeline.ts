@@ -16,7 +16,9 @@ import { researchCategory, type Intent } from './keywords';
 import { fingerprintOf, type CatalogFingerprint } from './watch';
 import { chooseMeta, metaMessages, parseMetaCandidates, type MetaChoice } from './meta';
 import { termsFor, VERIFIED_TERMS } from './glossary';
-import { getSheetKeywords } from './sheetKeywords';
+import { getSheetKeywords, resolveSheetCategory } from './sheetKeywords';
+import { findGaps, hasGaps, mergeAdditions, mergedSources, parseAdditions, storeGuideMarkdown, strengthenMessages, unionSheets } from './strengthen';
+import { currentState } from './publish';
 import { briefMessages, draftMessages, factCheckMessages, formatDraft, normalizeHeadings, parseBrief, parseDraft, parseFactFindings, PROMPT_VERSION, repairMessages, zwnjMessages, type Brief, type DraftSections, type FactFinding } from './prompts';
 import { repeatedSentences, runQa, type QaCheck, type QaLevel } from './qa';
 import { fetchProductData, twinsOf } from './site';
@@ -32,6 +34,7 @@ import {
   siblingsOf,
   TIER_WORDS,
   tierFor,
+  wpTermIdOf,
   type Tier,
 } from './taxonomy';
 
@@ -77,6 +80,12 @@ export interface ContentRequest {
    * QA reports the length but does not flag it, and the repair never asks to shorten.
    */
   freeLength?: boolean;
+  /**
+   * Keep the category's current guide from the store and add only what the keyword sheet and the catalog say it
+   * lacks; the whole text then goes through the fact check and the meta step. Without a current guide, or when the
+   * check finds too much wrong in it, the page is written in full instead.
+   */
+  strengthen?: boolean;
 }
 
 export interface ContentResult {
@@ -93,6 +102,17 @@ export interface ContentResult {
   sheet?: { buy: number; questions: number; sections: number; products: Array<{ anchor: string; url: string }> };
   /** How the SEO title/description were chosen (separate meta step). */
   meta?: Omit<MetaChoice, 'title' | 'description'> & { ran: boolean };
+  /** Strengthen mode: what the page had, what was added, or why it was written in full instead. */
+  strengthen?: {
+    ran: boolean;
+    /** Why the page was written in full: 'no_text', or the fact check's verdict on the current text. */
+    fullWrite?: string;
+    before?: { above: string; below: string; metaTitle?: string; metaDescription?: string };
+    gaps?: { questions: string[]; sections: string[]; types: string[]; brands: string[]; needAbove: boolean };
+    added?: { above: boolean; sections: string[]; questions: string[] };
+    /** Categories merged into this one whose sheet items were used. */
+    mergedFrom?: number[];
+  };
   brief: Brief & { droppedFacts: number };
   content: DraftSections;
   draftBelow: string;
@@ -425,7 +445,32 @@ async function runCategoryContentInner(
     /* no approved searches */
   }
   // keyword-sheet data (Phase 1): purchase searches, FAQ questions and in-page sections from the research sheet
-  const sheet = req.noSheet ? null : await getSheetKeywords(cat.id).catch(() => null);
+  let sheet = req.noSheet ? null : await getSheetKeywords(cat.id).catch(() => null);
+  // categories merged into this one (round 6, the clean-up): their searches now belong to this page
+  const wpId = products.live?.wpId ?? wpTermIdOf(cat.id);
+  const mergedFrom = req.noSheet ? [] : mergedSources(wpId);
+  if (mergedFrom.length) {
+    const others = await Promise.all(mergedFrom.map(id => {
+      const c = resolveSheetCategory({ wpTermId: id });
+      return c ? getSheetKeywords(c).catch(() => null) : Promise.resolve(null);
+    }));
+    sheet = unionSheets(sheet, others);
+  }
+  // strengthen: the guide the page has now (excerpt above the list, description below it)
+  let current: { above: string; below: string; metaTitle?: string; metaDescription?: string } | null = null;
+  let strengthen: ContentResult['strengthen'];
+  if (req.strengthen) {
+    step('strengthen', 'خواندن متن فعلی دسته از سایت');
+    try {
+      if (!wpId) throw new Error('no term');
+      const st = await currentState(wpId);
+      const below = storeGuideMarkdown(st.description);
+      if (countWords(below) >= 150) current = { above: (st.excerpt ?? '').trim(), below, ...(st.pageTitle ? { metaTitle: st.pageTitle } : {}), ...(st.pageDescription ? { metaDescription: st.pageDescription } : {}) };
+    } catch {
+      ctx.signal?.throwIfAborted();
+    }
+    strengthen = current ? { ran: true, before: current, ...(mergedFrom.length ? { mergedFrom } : {}) } : { ran: false, fullWrite: 'no_text' };
+  }
   if (sheet) {
     const bi = briefInput as BriefInputWithSearches & { buyPhrases?: string[]; sectionHints?: string[] };
     if (sheet.buy.length) bi.buyPhrases = sheet.buy;
@@ -482,7 +527,7 @@ async function runCategoryContentInner(
     ? req.lengthScale
     : lengthFactor(draftModel) * (freeHumanizer ? 0.7 : 1) * (catalogFacts ? 0.75 : 1);
   const naturalDraft = req.naturalDraft ?? process.env.CONTENT_NATURAL_DRAFT !== 'off';
-  if (!reused) step('draft', `نگارش با ${draftModel}${naturalDraft ? ' (نگارش طبیعی)' : ''}`);
+  if (!reused && !current) step('draft', `نگارش با ${draftModel}${naturalDraft ? ' (نگارش طبیعی)' : ''}`);
   // with the catalog, the main brands of the category may be named even if the brief listed fewer
   const draftBrief = catalogFacts
     ? { ...cleanBrief, brands: [...cleanBrief.brands, ...products.brands.slice(0, 8).filter(b => !cleanBrief.brands.some(x => norm(x.name) === norm(b.brand))).map(b => ({ name: b.brand, evidence: 'کاتالوگ' }))] }
@@ -506,6 +551,40 @@ async function runCategoryContentInner(
   let draft: DraftSections | undefined = reused
     ? { above: reused.content.above, below: reused.draftBelow, metaTitle: reused.content.metaTitle, metaDescription: reused.content.metaDescription }
     : undefined;
+  if (current && !draft) {
+    // strengthen: the current text stays; one call writes only what the sheet and the catalog say is missing
+    const gaps = findGaps({
+      above: current.above,
+      below: current.below,
+      sheet,
+      types: [...(products.catalog?.subcategories ?? []), ...(products.catalog?.families.map(f => ({ name: f.family, count: f.count })) ?? [])],
+      brands: products.brands,
+    });
+    strengthen!.gaps = gaps;
+    let above = current.above;
+    let below = current.below;
+    const added = { above: false, sections: [] as string[], questions: [] as string[] };
+    if (hasGaps(gaps)) {
+      step('draft', `افزودن موارد کم به متن فعلی با ${draftModel}`);
+      try {
+        const raw = await generateText(strengthenMessages({ name: cat.name, path, above, below, gaps, ...(catalog ? { catalog, terms } : {}), facts: facts.map(f => f.fact) }), {
+          model: draftModel, maxTokens: 6000, temperature: 0.4, stage: 'content-strengthen', useFallback: false, ...caps(),
+        }, ctx);
+        const add = parseAdditions(raw);
+        if (gaps.needAbove && countWords(add.above) >= 30) {
+          above = add.above;
+          added.above = true;
+        }
+        below = normalizeHeadings(demoteH1(mergeAdditions(below, add, cat.name)));
+        added.sections = [...add.sections.matchAll(/^##\s+(.+)$/gm)].map(m => m[1].trim());
+        added.questions = [...add.faq.matchAll(/^###\s+(.+)$/gm)].map(m => m[1].trim());
+      } catch {
+        ctx.signal?.throwIfAborted();
+      }
+    }
+    strengthen!.added = added;
+    draft = { above: above || current.above, below, metaTitle: current.metaTitle ?? '', metaDescription: current.metaDescription ?? '' };
+  }
   let lastParsed: DraftSections | undefined;
   for (let attempt = 1; attempt <= 3 && !draft; attempt++) {
     const raw = await generateText(draftMessages(draftInput), {
@@ -594,15 +673,25 @@ async function runCategoryContentInner(
       factCheck = { ran: false, findings: [], remaining: [] };
     }
   }
+  // strengthen: a current text the checker finds badly wrong is written in full instead of patched
+  const maxFindings = Number(process.env.CONTENT_STRENGTHEN_MAX_FINDINGS) || 8;
+  if (current && factCheck?.ran && factCheck.findings.length >= maxFindings) {
+    step('strengthen', `${factCheck.findings.length} ایراد در متن فعلی؛ نگارش کامل`);
+    const full = await runCategoryContentInner({ ...req, strengthen: false }, opts);
+    full.strengthen = { ran: false, fullWrite: `${factCheck.findings.length} findings`, before: current, ...(mergedFrom.length ? { mergedFrom } : {}) };
+    await saveResult(full);
+    return full;
+  }
   // ---------- 3b. targeted repair of the draft (cheap, one call, kept only if QA improves) ----------
   let repair: ContentResult['repair'];
   const draftQa = runQa({ ...qaBase, above: draft!.above, below: draft!.below, metaTitle: draft!.metaTitle, metaDescription: draft!.metaDescription });
-  const problems = process.env.CONTENT_REPAIR === 'off' || reused ? [] : repairProblems(draftQa, effectiveTier, cat.name, freeLength, draft!.below);
+  // strengthen: only the fact findings are repaired; the current text is not reworked for style or length
+  const problems = process.env.CONTENT_REPAIR === 'off' || reused || current ? [] : repairProblems(draftQa, effectiveTier, cat.name, freeLength, draft!.below);
   let lintHitsBefore = 0;
   const lintHits = (md: string) =>
     new Set(lintText(md, { voice: 'standard', contentType: 'commercial', quality: 'readable' }).violations
       .filter(v => v.category === 'filler' || v.category === 'bureaucratic_verb').map(v => v.match.trim())).size;
-  if (naturalDraft && !reused && process.env.CONTENT_REPAIR !== 'off') {
+  if (naturalDraft && !reused && !current && process.env.CONTENT_REPAIR !== 'off') {
     // the humanizer's linter, on the draft: filler and bureaucratic verbs are fixed in the same repair call
     const lint = lintText(draft!.below, { voice: 'standard', contentType: 'commercial', quality: 'readable' });
     const hits = [...new Set(lint.violations.filter(v => v.category === 'filler' || v.category === 'bureaucratic_verb').map(v => v.match.trim()))];
@@ -610,7 +699,7 @@ async function runCategoryContentInner(
     if (hits.length >= 2) problems.push(`این عبارت‌های کلیشه‌ای/اداری را با بیان ساده و مستقیم عوض کن: ${hits.slice(0, 12).join('، ')}`);
   }
   // twins: the brands and prices of the shared products belong in one short sentence, not in many
-  if (twins.length && process.env.CONTENT_REPAIR !== 'off') {
+  if (twins.length && !current && process.env.CONTENT_REPAIR !== 'off') {
     const brandNames = [...new Set([...brands.map(b => b.name), ...products.brands.slice(0, 8).map(b => b.brand)])];
     const many = brandSentences(draft!.below, brandNames);
     if (many > 2) problems.push(`دستهٔ ${twins.map(t => `«${t}»`).join('، ')} همین کالاها را دارد؛ برندها در ${many} جمله آمده‌اند. نام برندها را فقط در یک یا دو جملهٔ کوتاه نگه دار و از بقیهٔ جمله‌ها بردار، بی‌آنکه جملهٔ دیگری حذف شود.`);
@@ -846,6 +935,7 @@ async function runCategoryContentInner(
     ...(factCheck ? { factCheck } : {}),
     ...(sheet ? { sheet: { buy: sheet.buy.length, questions: sheet.questions.length, sections: sheet.sections.length, products: sheet.products } } : {}),
     ...(meta ? { meta } : {}),
+    ...(strengthen ? { strengthen } : {}),
     brief: cleanBrief,
     content,
     draftBelow: draft!.below,

@@ -42,6 +42,8 @@ export interface CampaignOptions {
   naturalDraft?: boolean;
   catalogFacts?: boolean;
   freeLength?: boolean;
+  /** Keep each page's current guide and add only what is missing (see ContentRequest.strengthen). */
+  strengthen?: boolean;
   /** Publish each result to the store right after it is made (QA not failed, meta title and description present). */
   autoPublish?: boolean;
   /** OpenRouter providers this campaign may use (provider slugs/tags), cheapest first when providerSort is 'price'. */
@@ -245,7 +247,8 @@ export async function createCampaign(input: {
   maxUsd?: number;
   options?: CampaignOptions;
 }): Promise<CampaignView> {
-  const skip = input.onlyMissing === false ? undefined : await categoriesWithCurrentResult();
+  // strengthening works on pages that already have text, so it never skips them
+  const skip = input.onlyMissing === false || input.options?.strengthen ? undefined : await categoriesWithCurrentResult();
   const ids = plannedCategories({ categories: input.categories, limit: input.limit, skip });
   if (!ids.length) throw new CampaignError('دسته‌ای برای تولید نماند (همه نتیجهٔ نسخهٔ فعلی را دارند یا فهرست خالی است).', 400, 'nothing_to_do');
   const now = new Date().toISOString();
@@ -431,6 +434,7 @@ async function runOne(c: Campaign, categoryId: string): Promise<void> {
       ...(typeof c.options.naturalDraft === 'boolean' ? { naturalDraft: c.options.naturalDraft } : {}),
       ...(typeof c.options.catalogFacts === 'boolean' ? { catalogFacts: c.options.catalogFacts } : {}),
       ...(typeof c.options.freeLength === 'boolean' ? { freeLength: c.options.freeLength } : {}),
+      ...(c.options.strengthen ? { strengthen: true } : {}),
       humanize: typeof c.options.humanize === 'boolean' ? c.options.humanize : defaultHumanize(),
     };
     const prefs = c.options.providers?.length

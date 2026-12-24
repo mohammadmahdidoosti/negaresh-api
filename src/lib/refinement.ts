@@ -26,7 +26,7 @@ export interface LlmOptions {
 	allowEmpty?: boolean;
 	/** Return what arrived when the output hits max_tokens instead of failing (callers that can use a partial answer). */
 	allowTruncated?: boolean;
-	stage?: "draft" | "critic" | "refine" | "analysis" | "content-brief" | "content-draft" | "content-repair" | "content-factcheck" | "content-meta" | "content-icon";
+	stage?: "draft" | "critic" | "refine" | "analysis" | "content-brief" | "content-draft" | "content-repair" | "content-factcheck" | "content-meta" | "content-icon" | "content-strengthen";
 	/** USD per 1M tokens; overrides LLM_MAX_INPUT_PRICE / LLM_MAX_OUTPUT_PRICE for this call. */
 	maxInputPrice?: number;
 	maxOutputPrice?: number;
