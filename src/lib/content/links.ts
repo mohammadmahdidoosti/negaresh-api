@@ -36,7 +36,7 @@ export function categoryUrl(cat: Category): string {
 
 const flat = (s: string) => norm(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-let cache: { at: number; byName: Map<string, LinkTarget[]>; names: string[] } | undefined;
+let cache: { at: number; byName: Map<string, LinkTarget[]>; names: string[]; rank: Map<string, number>; maxWords: number } | undefined;
 
 /** Name → candidate categories, for every category that has products. */
 export function linkDictionary() {
@@ -51,7 +51,9 @@ export function linkDictionary() {
     byName.set(key, [...(byName.get(key) ?? []), { id: c.id, name: c.name, url: categoryUrl(c), products: c.products, l1 }]);
   }
   const names = [...byName.keys()].sort((a, b) => b.length - a.length);
-  cache = { at: Date.now(), byName, names };
+  const rank = new Map(names.map((n, i) => [n, i]));
+  const maxWords = names.reduce((m, n) => Math.max(m, n.split(' ').length), 1);
+  cache = { at: Date.now(), byName, names, rank, maxWords };
   return cache;
 }
 
@@ -93,9 +95,22 @@ export function planLinks(markdown: string, selfId: string, max = 5): PlannedLin
   if (!self) return [];
   const selfL1 = ancestors(self)[0]?.id ?? self.id;
   const own = new Set([self, ...ancestors(self)].map(c => flat(c.name)));
-  const { byName, names } = linkDictionary();
+  const { byName, rank, maxWords } = linkDictionary();
   const lines = markdown.split('\n');
   const flatLines = lines.map(l => (skipLine(l) ? '' : ` ${flat(l)} `));
+  // only the names that occur in the text, in dictionary order (word runs looked up, not every name searched)
+  const found = new Set<string>();
+  for (const l of flatLines) {
+    const words = l.trim().split(' ').filter(Boolean);
+    for (let i = 0; i < words.length; i++) {
+      let run = '';
+      for (let k = 0; k < maxWords && i + k < words.length; k++) {
+        run = k ? `${run} ${words[i + k]}` : words[i];
+        if (rank.has(run)) found.add(run);
+      }
+    }
+  }
+  const names = [...found].sort((a, b) => rank.get(a)! - rank.get(b)!);
   const used = new Set<string>();
   const taken: Array<{ line: number; from: number; to: number }> = [];
   const out: PlannedLink[] = [];

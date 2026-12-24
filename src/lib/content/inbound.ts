@@ -33,7 +33,10 @@ export async function computeInbound(): Promise<InboundReport> {
     if (id !== from) inbound.set(id, (inbound.get(id) ?? 0) + 1);
   };
   let pages = 0;
+  let step = 0;
   for (const [id, r] of newest) {
+    // give the server back every few pages: this loop must never hold up other requests
+    if (++step % 50 === 0) await new Promise(resolve => setImmediate(resolve));
     if (r.qa?.level === 'fail' || !r.content?.below) continue;
     pages++;
     const planned = planLinks(r.content.below, id, 5);
@@ -48,6 +51,7 @@ export async function computeInbound(): Promise<InboundReport> {
   const zero: InboundReport['zero'] = [];
   const low: InboundReport['low'] = [];
   for (const c of cats) {
+    if (++step % 500 === 0) await new Promise(resolve => setImmediate(resolve));
     const n = inbound.get(c.id) ?? 0;
     buckets[bucketOf(n)]++;
     if (n === 0) zero.push({ id: c.id, name: c.name, products: c.products, parent: c.parent ? getCategory(c.parent)?.name ?? null : null, hasText: newest.has(c.id) });
