@@ -128,3 +128,17 @@ test("brand taken out of a meta description keeps the list readable", async () =
   assert.equal(cutBrandFromMeta("شیر توکار با برند البرز. ارسال به همه شهرها", ["البرز"]), "شیر توکار. ارسال به همه شهرها");
   assert.equal(cutBrandFromMeta("بدون برند", ["البرز"]), "بدون برند");
 });
+
+test("product links: research list first, each product and anchor once, capped", async () => {
+  const { mergeProductLinks } = await jiti.import("../src/lib/content/productLinks.ts");
+  const a = [{ anchor: "موتور آسانسور ویتور", url: "https://caravansanat.com/product/a/" }, { anchor: "موتور آسانسور ویتور", url: "https://caravansanat.com/product/b/" }, { anchor: "[x]", url: "https://caravansanat.com/product/c/" }];
+  const b = [{ anchor: "دیگر", url: "https://caravansanat.com/product/a/" }, { anchor: "بی‌آدرس", url: "/product/d/" }, { anchor: "تابلو", url: "https://caravansanat.com/product/e/" }];
+  assert.deepEqual(mergeProductLinks([a, b], 12).map(p => p.url.slice(-2)), ["a/", "c/", "e/"]);
+  assert.equal(mergeProductLinks([a, b], 2).length, 2);
+  assert.equal(mergeProductLinks([a], 12)[1].anchor, "x");
+});
+
+test("inbound buckets", async () => {
+  const { bucketOf } = await jiti.import("../src/lib/content/inbound.ts");
+  assert.deepEqual([0, 1, 2, 3, 5, 6, 10, 11].map(bucketOf), ["0", "1", "2", "3-5", "3-5", "6-10", "6-10", "11+"]);
+});

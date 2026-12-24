@@ -8,6 +8,7 @@
  */
 import { markdownToSafeHtml } from '@/lib/markdown-renderer';
 import { applyLinks, planLinks, structuralLinks } from './links';
+import { mergeProductLinks, productLinkCap, productLinksFor } from './productLinks';
 import type { ContentResult } from './pipeline';
 import { storeBaseUrl } from './site';
 import { kv } from './store';
@@ -57,9 +58,10 @@ export function descriptionHtml(result: ContentResult, opts: { links?: boolean; 
   const planned = opts.links === false ? [] : planLinks(split.md, result.category.id, 5);
   let md = applyLinks(split.md, planned);
   // keyword sheet: products people search for by name (anchor = the search), before the related categories
-  const products = (result.sheet?.products ?? []).filter(p => p.anchor && /^https:\/\//.test(p.url) && !md.includes(p.url)).slice(0, 6);
+  // (the research sheet's full list first, then what the result's own keyword sheet had)
+  const products = mergeProductLinks([productLinksFor(result.category.id), result.sheet?.products ?? []], productLinkCap()).filter(p => !md.includes(p.url));
   if (opts.links !== false && products.length) {
-    md += `\n\n### کالاهای پرجستجو در این دسته\n\n${products.map(p => `- [${p.anchor.replace(/[[\]]/g, '')}](${p.url})`).join('\n')}`;
+    md += `\n\n### کالاهای پرجستجو در این دسته\n\n${products.map(p => `- [${p.anchor}](${p.url})`).join('\n')}`;
   }
   if (opts.related !== false) {
     const s = structuralLinks(result.category.id, { children: 8, siblings: 4 });
@@ -257,11 +259,14 @@ export async function relinkCategory(result: ContentResult): Promise<'updated' |
   if (!cat) return 'missing';
   const term = await findTermId(cat.slug);
   if (!term) return 'missing';
-  const t = await wpGet<{ description?: string }>(`/wp-json/wp/v2/product_cat/${term.id}?context=edit&_fields=description`);
+  const t = await wpGet<{ description?: string; meta?: Record<string, unknown> }>(`/wp-json/wp/v2/product_cat/${term.id}?context=edit&_fields=description,meta`);
   if (t.status !== 200) throw new Error(`خواندن دسته ناموفق بود: ${t.error ?? t.status}`);
   const current = (t.data?.description ?? '').trim();
   if (current.length < 200) return 'unpublished';
-  const html = descriptionHtml(result).html;
+  // where the store keeps the FAQ in its own field, publishing wrote the guide without it: the refresh does the same
+  const meta = t.data?.meta && !Array.isArray(t.data.meta) ? t.data.meta : {};
+  const split = descriptionHtml(result, { splitFaq: true });
+  const html = FAQ_META in meta && split.faq.length ? split.html : descriptionHtml(result).html;
   if (html === current) return 'same';
   const client = await kv();
   if (client) {
