@@ -91,3 +91,13 @@ test("loose text in the store description keeps its paragraphs; a cut never drop
   const r2 = cutUnsupported({ above: "", below: "## الف\n\nسایز ۱۲ دارد. رنگ قرمز هم دارد. بقیه درست است." }, ["سایز ۱۲ دارد. رنگ قرمز"]);
   assert.ok(r2.below.includes("بقیه درست است.") && !r2.below.includes("سایز ۱۲"));
 });
+
+test("brand the category no longer carries: its sentences, list items and table rows are cut, headings stay", async () => {
+  const { cutBrandMentions } = await jiti.import("../src/lib/content/pipeline.ts");
+  const d = { above: "برقگیر برای حفاظت است. برند پارس فانال هم دارد.", below: "## برندها\n\n- پارس فانال: مدل‌های تک‌فاز\n- هیمل: سه‌فاز\n\n| برند | نوع |\n| --- | --- |\n| پارس فانال | تک‌فاز |\n\nمحصولات پارس‌فانالی نیست. پارس فانال، برند رایج است. انتخاب به ولتاژ بستگی دارد." };
+  const r = cutBrandMentions(d, ["پارس فانال"]);
+  assert.equal(r.above, "برقگیر برای حفاظت است.");
+  assert.ok(!r.below.includes("- پارس فانال") && !r.below.includes("| پارس فانال |") && r.below.includes("- هیمل: سه‌فاز"));
+  assert.ok(r.below.includes("انتخاب به ولتاژ بستگی دارد.") && !r.below.includes("پارس فانال، برند"));
+  assert.equal(r.removed.length, 4);
+});

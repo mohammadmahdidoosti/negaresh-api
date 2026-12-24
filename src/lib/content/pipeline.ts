@@ -925,7 +925,19 @@ async function runCategoryContentInner(
   content.above = ensureNameAbove(content.above, cat.name);
   // twins: one plain sentence that sends the reader to the other page (linked at publishing), when the text has none
   if (twins.length) content.below = ensureTwinMention(content.below, twins, cat.name);
-  const qa = runQa({ ...qaBase, above: content.above, below: content.below, metaTitle: content.metaTitle, metaDescription: content.metaDescription });
+  let qa = runQa({ ...qaBase, above: content.above, below: content.below, metaTitle: content.metaTitle, metaDescription: content.metaDescription });
+  // strengthen: the current text may still name a brand the category no longer carries (the catalog changed since it
+  // was written). Holding the page back would keep that very sentence live, so the sentences naming it are cut instead.
+  const foreign = current ? qa.checks.find(c => c.id === 'brands' && c.level === 'fail')?.detail : undefined;
+  if (foreign) {
+    const cut = cutBrandMentions(content, foreign.split('،').map(b => b.trim()).filter(Boolean));
+    if (cut.removed.length) {
+      content.above = cut.above;
+      content.below = dropEmptyHeadings(cut.below);
+      if (factCheck) factCheck.removed = [...(factCheck.removed ?? []), ...cut.removed];
+      qa = runQa({ ...qaBase, above: content.above, below: content.below, metaTitle: content.metaTitle, metaDescription: content.metaDescription });
+    }
+  }
   if (factCheck?.ran) {
     const left = factCheck.remaining;
     qa.checks.push({
@@ -1018,6 +1030,39 @@ const squash = (t: string) => t.replace(/\u200c/g, ' ').replace(/[*_`]/g, '').re
  * Remove what the checker still flags after the repairs: the table row, list item or sentence that holds the quote.
  * Headings are never cut. Done by code, so nothing unsupported reaches the store even if a model keeps repeating it.
  */
+/**
+ * Sentences (or list items / table rows) that name one of these brands, removed. Headings are left alone. Pure.
+ */
+export function cutBrandMentions(d: { above: string; below: string }, brands: string[]): { above: string; below: string; removed: string[] } {
+  const keys = brands.map(b => norm(b)).filter(k => k.length >= 2);
+  const removed: string[] = [];
+  const names = (t: string) => {
+    const n = ` ${norm(t).replace(/[.،,:؛!؟?()«»"'*|]/g, ' ').replace(/\s+/g, ' ')} `;
+    return keys.some(k => n.includes(` ${k} `));
+  };
+  const clean = (text: string) =>
+    text
+      .split('\n')
+      .flatMap(line => {
+        if (/^\s*#/.test(line) || !names(line)) return [line];
+        if (/^\s*\|/.test(line) || /^\s*([-*+]|\d+[.)])\s/.test(line)) {
+          removed.push(line.trim().slice(0, 160));
+          return [];
+        }
+        const sentences = line.split(/(?<=[.!؟?])\s+/);
+        const keep = sentences.filter(x => {
+          if (!names(x)) return true;
+          removed.push(x.trim().slice(0, 160));
+          return false;
+        });
+        return keep.length ? [keep.join(' ')] : [];
+      })
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  return { above: clean(d.above), below: clean(d.below), removed };
+}
+
 /** A brief with nothing in it (strengthen mode writes its additions from the catalog). */
 export function emptyBrief(): Brief {
   return { angle: '', audience: 'mixed', search_intent: '', term_explanation: '', lsi: [], facts: [], brands: [], headings: [], table: null, check_before_order: [], common_mistakes: [], glossary: [], faq: [], cautions: [] };

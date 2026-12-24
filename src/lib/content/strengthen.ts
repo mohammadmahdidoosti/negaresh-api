@@ -261,7 +261,8 @@ export function parseAdditions(raw: string): { above: string; sections: string; 
     const t = (m?.[1] ?? '').trim();
     return /^(خالی|—|-)?\.?$/.test(t) || /^خالی بگذار/.test(t) ? '' : t;
   };
-  const clean = (s: string) => s.replace(/^#\s+/gm, '## ').trim();
+  // «آنزل (Ansell))»: the model doubles the closing bracket after a Latin brand name
+  const clean = (s: string) => s.replace(/^#\s+/gm, '## ').replace(/\)\)/g, ')').trim();
   return { above: part('ABOVE'), sections: clean(part('SECTIONS')), faq: clean(part('FAQ')) };
 }
 
