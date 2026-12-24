@@ -142,3 +142,11 @@ test("inbound buckets", async () => {
   const { bucketOf } = await jiti.import("../src/lib/content/inbound.ts");
   assert.deepEqual([0, 1, 2, 3, 5, 6, 10, 11].map(bucketOf), ["0", "1", "2", "3-5", "3-5", "6-10", "6-10", "11+"]);
 });
+
+test("links refresh workers", async () => {
+  const { relinkWorkers } = await jiti.import("../src/lib/content/relink.ts");
+  assert.equal(relinkWorkers(undefined, undefined), 8);
+  assert.equal(relinkWorkers(undefined, "4"), 4);
+  assert.equal(relinkWorkers(12, "4"), 12);
+  assert.equal(relinkWorkers(40), 16);
+});
