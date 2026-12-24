@@ -112,6 +112,8 @@ export interface ContentResult {
     added?: { above: boolean; sections: string[]; questions: string[] };
     /** Categories merged into this one whose sheet items were used. */
     mergedFrom?: number[];
+    /** Fact-check findings in the current text with the additions (the checker lists at most 8). */
+    findingsBefore?: number;
   };
   brief: Brief & { droppedFacts: number };
   content: DraftSections;
@@ -673,15 +675,9 @@ async function runCategoryContentInner(
       factCheck = { ran: false, findings: [], remaining: [] };
     }
   }
-  // strengthen: a current text the checker finds badly wrong is written in full instead of patched
-  const maxFindings = Number(process.env.CONTENT_STRENGTHEN_MAX_FINDINGS) || 8;
-  if (current && factCheck?.ran && factCheck.findings.length >= maxFindings) {
-    step('strengthen', `${factCheck.findings.length} ایراد در متن فعلی؛ نگارش کامل`);
-    const full = await runCategoryContentInner({ ...req, strengthen: false }, opts);
-    full.strengthen = { ran: false, fullWrite: `${factCheck.findings.length} findings`, before: current, ...(mergedFrom.length ? { mergedFrom } : {}) };
-    await saveResult(full);
-    return full;
-  }
+  // strengthen: what the checker found in the current text (plus the additions) before any repair
+  const strengthenWords = current ? countWords(draft!.below) : 0;
+  if (current && factCheck?.ran) strengthen!.findingsBefore = factCheck.findings.length;
   // ---------- 3b. targeted repair of the draft (cheap, one call, kept only if QA improves) ----------
   let repair: ContentResult['repair'];
   const draftQa = runQa({ ...qaBase, above: draft!.above, below: draft!.below, metaTitle: draft!.metaTitle, metaDescription: draft!.metaDescription });
@@ -787,6 +783,17 @@ async function runCategoryContentInner(
         fc.remaining = fc.remaining.filter(f => !cut.removedQuotes.includes(f.quote));
       }
     }
+  }
+
+  // strengthen: when repairing the facts cost much of the current guide, the page is written in full instead
+  const maxLoss = Number(process.env.CONTENT_STRENGTHEN_MAX_LOSS) || 0.25;
+  if (current && strengthenWords && countWords(draft!.below) < strengthenWords * (1 - maxLoss)) {
+    const lost = Math.round((1 - countWords(draft!.below) / strengthenWords) * 100);
+    step('strengthen', `اصلاح متن فعلی ${lost}٪ آن را حذف کرد؛ نگارش کامل`);
+    const full = await runCategoryContentInner({ ...req, strengthen: false }, opts);
+    full.strengthen = { ran: false, fullWrite: `fact repair removed ${lost}%`, before: current, findingsBefore: factCheck?.findings.length, ...(mergedFrom.length ? { mergedFrom } : {}) };
+    await saveResult(full);
+    return full;
   }
 
   // ---------- 4. humanize ----------

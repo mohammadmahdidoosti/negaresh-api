@@ -31,7 +31,8 @@ const decode = (s: string) =>
 
 export async function allTerms(): Promise<WpTerm[]> {
   const out: WpTerm[] = [];
-  for (let page = 1; page <= 400; page++) {
+  // the store has ~55k categories (2026-12); the old cap of 400 pages left the newest ~15k out of the taxonomy
+  for (let page = 1; page <= 1500; page++) {
     const r = await wpGet<WpTerm[]>(`/wp-json/wp/v2/product_cat?per_page=100&page=${page}&orderby=id&_fields=id,name,slug,parent,count`);
     if (r.status === 400 && page > 1) break; // past the last page
     if (r.status !== 200 || !Array.isArray(r.data)) throw new Error(`خواندن دسته‌های سایت ناموفق بود (صفحهٔ ${page}، ${r.status}): ${r.error ?? ''}`);
