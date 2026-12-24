@@ -4,6 +4,7 @@
  */
 import { relinkCategory } from './publish';
 import { getResult, kv, listResults } from './store';
+import { getCategory } from './taxonomy';
 
 const STATE = 'relink:state';
 const LOCK = 'relink:lock';
@@ -46,6 +47,8 @@ async function runRelink(concurrency?: number) {
   for (const r of await listResults()) {
     // a text held back by QA was never published: the page keeps its last published text
     if (r.qa?.level === 'fail') continue;
+    // a category without products is noindex (or merged away): its page is not worth a read and a write
+    if (!((getCategory(r.category.id)?.products ?? 0) > 0)) continue;
     const prev = newest.get(r.category.id);
     if (!prev || r.createdAt > prev.createdAt) newest.set(r.category.id, { resultId: r.resultId, createdAt: r.createdAt });
   }
