@@ -82,8 +82,8 @@ export interface ContentRequest {
   freeLength?: boolean;
   /**
    * Keep the category's current guide from the store and add only what the keyword sheet and the catalog say it
-   * lacks; the whole text then goes through the fact check and the meta step. Without a current guide, or when the
-   * check finds too much wrong in it, the page is written in full instead.
+   * lacks (one call, no brief). One fact check over the whole text; its clearest findings are cut, at most 6
+   * sentences and 10% of the guide, never rewritten. Without a current guide the page is written in full.
    */
   strengthen?: boolean;
 }
@@ -105,7 +105,7 @@ export interface ContentResult {
   /** Strengthen mode: what the page had, what was added, or why it was written in full instead. */
   strengthen?: {
     ran: boolean;
-    /** Why the page was written in full: 'no_text', or the fact check's verdict on the current text. */
+    /** Why the page was written in full: 'no_text' (the store had no guide for it). */
     fullWrite?: string;
     before?: { above: string; below: string; metaTitle?: string; metaDescription?: string };
     gaps?: { questions: string[]; sections: string[]; types: string[]; brands: string[]; needAbove: boolean };
@@ -492,7 +492,8 @@ async function runCategoryContentInner(
   if (req.reuseDraftFrom && (!reused || reused.category.id !== cat.id)) {
     throw new PipelineError('نتیجهٔ ذخیره‌شده برای استفادهٔ دوباره پیدا نشد یا مال این دسته نیست.', 404, 'result_not_found');
   }
-  let brief: Brief | undefined = reused?.brief;
+  // strengthen: no brief — the additions are written from the catalog and the current text
+  let brief: Brief | undefined = reused?.brief ?? (current ? emptyBrief() : undefined);
   if (reused) step('brief', 'استفاده از بریف و پیش‌نویس نتیجهٔ قبلی');
   for (let attempt = 1; attempt <= 2 && !brief; attempt++) {
     const raw = await generateText(briefMessages(briefInput), {
@@ -677,7 +678,6 @@ async function runCategoryContentInner(
     }
   }
   // strengthen: what the checker found in the current text (plus the additions) before any repair
-  const strengthenWords = current ? countWords(draft!.below) : 0;
   if (current && factCheck?.ran) strengthen!.findingsBefore = factCheck.findings.length;
   // ---------- 3b. targeted repair of the draft (cheap, one call, kept only if QA improves) ----------
   let repair: ContentResult['repair'];
@@ -701,7 +701,7 @@ async function runCategoryContentInner(
     const many = brandSentences(draft!.below, brandNames);
     if (many > 2) problems.push(`دستهٔ ${twins.map(t => `«${t}»`).join('، ')} همین کالاها را دارد؛ برندها در ${many} جمله آمده‌اند. نام برندها را فقط در یک یا دو جملهٔ کوتاه نگه دار و از بقیهٔ جمله‌ها بردار، بی‌آنکه جملهٔ دیگری حذف شود.`);
   }
-  if (factCheck?.findings.length && process.env.CONTENT_REPAIR !== 'off') {
+  if (factCheck?.findings.length && !current && process.env.CONTENT_REPAIR !== 'off') {
     problems.push(`این جمله‌ها با برگهٔ کاتالوگ یا اصطلاحات تأییدشده نمی‌خوانند؛ هر کدام را مطابق دادهٔ کاتالوگ درست کن یا اگر داده‌ای برایش نیست حذفش کن:\n${factCheck.findings.map(f => `   - «${f.quote}»: ${f.problem}`).join('\n')}`);
   }
   if (problems.length) {
@@ -754,7 +754,27 @@ async function runCategoryContentInner(
     }
   }
   // ---------- 3c. claims still unsupported after the repair: a facts-only repair by the checker, then cut what is left ----------
-  if (factCheck?.ran && factCheck.remaining.length && process.env.CONTENT_REPAIR !== 'off' && !reused) {
+  if (current && factCheck?.ran && factCheck.remaining.length) {
+    // strengthen (light): no rewrite; the clearest findings are cut, at most a few sentences and 10% of the guide,
+    // so a page is never hollowed out; what is left stays listed on the result
+    const fc = factCheck;
+    const maxCuts = Number(process.env.CONTENT_STRENGTHEN_MAX_CUTS) || 6;
+    const budget = Math.floor(countWords(draft!.below) * (Number(process.env.CONTENT_STRENGTHEN_MAX_CUT_SHARE) || 0.1));
+    let spent = 0;
+    const removed: string[] = [];
+    for (const f of fc.remaining) {
+      if (removed.length >= maxCuts) break;
+      const cut = cutUnsupported(draft!, [f.quote]);
+      if (!cut.removed.length) continue;
+      const lost = countWords(`${draft!.above}\n${draft!.below}`) - countWords(`${cut.above}\n${cut.below}`);
+      if (spent + lost > budget) continue;
+      spent += lost;
+      draft = { ...draft!, above: cut.above, below: dropEmptyHeadings(cut.below) };
+      removed.push(...cut.removed);
+      fc.remaining = fc.remaining.filter(x => x !== f);
+    }
+    if (removed.length) fc.removed = removed;
+  } else if (factCheck?.ran && factCheck.remaining.length && process.env.CONTENT_REPAIR !== 'off' && !reused) {
     const fc = factCheck;
     step('repair', `اصلاح دوم ${fc.remaining.length} جملهٔ ناهمخوان با کاتالوگ با ${factModel}`);
     try {
@@ -784,17 +804,6 @@ async function runCategoryContentInner(
         fc.remaining = fc.remaining.filter(f => !cut.removedQuotes.includes(f.quote));
       }
     }
-  }
-
-  // strengthen: when repairing the facts cost much of the current guide, the page is written in full instead
-  const maxLoss = Number(process.env.CONTENT_STRENGTHEN_MAX_LOSS) || 0.25;
-  if (current && strengthenWords && countWords(draft!.below) < strengthenWords * (1 - maxLoss)) {
-    const lost = Math.round((1 - countWords(draft!.below) / strengthenWords) * 100);
-    step('strengthen', `اصلاح متن فعلی ${lost}٪ آن را حذف کرد؛ نگارش کامل`);
-    const full = await runCategoryContentInner({ ...req, strengthen: false }, opts);
-    full.strengthen = { ran: false, fullWrite: `fact repair removed ${lost}%`, before: current, findingsBefore: factCheck?.findings.length, ...(mergedFrom.length ? { mergedFrom } : {}) };
-    await saveResult(full);
-    return full;
   }
 
   // ---------- 4. humanize ----------
@@ -1009,6 +1018,11 @@ const squash = (t: string) => t.replace(/\u200c/g, ' ').replace(/[*_`]/g, '').re
  * Remove what the checker still flags after the repairs: the table row, list item or sentence that holds the quote.
  * Headings are never cut. Done by code, so nothing unsupported reaches the store even if a model keeps repeating it.
  */
+/** A brief with nothing in it (strengthen mode writes its additions from the catalog). */
+export function emptyBrief(): Brief {
+  return { angle: '', audience: 'mixed', search_intent: '', term_explanation: '', lsi: [], facts: [], brands: [], headings: [], table: null, check_before_order: [], common_mistakes: [], glossary: [], faq: [], cautions: [] };
+}
+
 /**
  * After cutting sentences: a heading left with nothing under it (a question whose answer was cut, a section emptied
  * by the cut) and a table left with only its header row are removed. Pure, for tests.

@@ -5,7 +5,8 @@
  * fact check and the keyword sheet). Rewriting all of them would churn pages that rank; instead the current text is
  * read from the store, the keyword sheet and the catalog say what it lacks (questions, expected sections, product
  * types and brands the category gained in the merges), one call writes only those additions, and the whole text then
- * goes through the same fact check, cut and meta step as a new page. A page that fails the check badly is rewritten.
+ * is checked once against the catalog: the clearest findings are cut (capped, so a page is never hollowed out),
+ * nothing is rewritten, and the SEO title and description are made new. Light on purpose: about a fifth of a full write.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
