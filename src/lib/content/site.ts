@@ -5,7 +5,7 @@
  * Nothing is ever written to the site from here.
  */
 import { buildCatalog, decodeName, type Catalog, type CatalogProduct } from './catalog';
-import { briefsOf, storeApiConfigured, type BriefItem } from './storeApi';
+import { briefsOf, categoryProducts, storeApiConfigured, type BriefItem, type CategoryProduct } from './storeApi';
 import { kv } from './store';
 import { categoryBySlug, norm, wpTermIdOf } from './taxonomy';
 
@@ -237,6 +237,14 @@ export async function fetchProductData(slug: string, knownBrands: string[], sign
     try {
       const brief = (await briefsOf([wpId], signal)).get(wpId);
       if (brief) {
+        // the brief carries a sample of the products; the full list comes from the light product endpoint
+        if (brief.products.length < brief.count && process.env.STORE_CATEGORY_PRODUCTS !== 'off') {
+          const all = await categoryProducts(wpId, signal).catch(error => {
+            if (signal?.aborted) throw error;
+            return [] as CategoryProduct[];
+          });
+          if (all.length > brief.products.length) brief.products = all.map(p => ({ id: p.id, name: p.name, in_stock: p.inStock && p.seller, price: null, link: '' }));
+        }
         value = productDataFromBrief(brief, await linkOf(wpId, slug), knownBrands);
         cache.set(key, { at: Date.now(), value });
         return value;

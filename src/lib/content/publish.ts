@@ -130,10 +130,13 @@ export async function currentState(termId: number, pageUrl?: string): Promise<Cu
   const meta = t.data?.meta && !Array.isArray(t.data.meta) ? t.data.meta : {};
   const excerptWritable = EXCERPT_META in meta;
   const rankMathWritable = 'rank_math_title' in meta && 'rank_math_description' in meta;
-  let pageTitle: string | null = null;
-  let pageDescription: string | null = null;
+  // the SEO title/description live in the term's Rank Math meta: no need to render the (heavy) category page
+  const rmTitle = typeof meta.rank_math_title === 'string' && meta.rank_math_title.trim() ? meta.rank_math_title : null;
+  const rmDesc = typeof meta.rank_math_description === 'string' && meta.rank_math_description.trim() ? meta.rank_math_description : null;
+  let pageTitle: string | null = rmTitle;
+  let pageDescription: string | null = rmDesc;
   // the live page is only read to back up an existing SEO title; a category without a description has none
-  if (pageUrl && (t.data?.description ?? '').trim()) {
+  if (pageUrl && !rmTitle && (t.data?.description ?? '').trim()) {
     try {
       const html = await fetch(pageUrl, { headers: { 'User-Agent': 'NegareshContent/1.0' }, signal: AbortSignal.timeout(30_000) }).then(r => r.text());
       pageTitle = html.match(/<title>([^<]*)<\/title>/i)?.[1]?.trim() ?? null;
@@ -167,8 +170,8 @@ export async function publishCategory(result: ContentResult, opts: { allowWithou
   const client = await kv();
   if (!client) throw new Error('بدون Redis پشتیبان ذخیره نمی‌شود؛ انتشار انجام نشد.');
   const payload = await buildPayload(result);
-  const pageUrl = result.category.url ?? undefined;
-  const before = await currentState(payload.termId, pageUrl);
+  // one read of the term (its Rank Math meta carries the SEO title for the backup); the category page is not rendered
+  const before = await currentState(payload.termId);
   if (!before.excerptWritable && !opts.allowWithoutExcerpt) {
     throw new Error('فیلد «توضیح کوتاه» هنوز از طریق اتصال قابل نوشتن نیست (تغییر register_term_meta در قالب). انتشار انجام نشد.');
   }
@@ -190,8 +193,9 @@ export async function publishCategory(result: ContentResult, opts: { allowWithou
   // 3. Rank Math (separately only when the term does not take it)
   const rmInTerm = before.rankMathWritable && String(t.data?.meta?.rank_math_title ?? '') === payload.rankMath.rank_math_title;
   const rm = rmInTerm ? { status: 200, error: undefined } : await wpSend<unknown>('/wp-json/rankmath/v1/updateMeta', { objectType: 'term', objectID: payload.termId, meta: payload.rankMath });
-  // 4. verify
-  const after = await currentState(payload.termId);
+  // 4. verify from the write's own answer (the REST update returns the saved term), without another read
+  const savedMeta = t.data?.meta && !Array.isArray(t.data.meta) ? t.data.meta : {};
+  const after = { description: String(t.data?.description ?? ''), excerpt: EXCERPT_META in savedMeta ? String(savedMeta[EXCERPT_META] ?? '') : null };
   const entry = {
     at: new Date().toISOString(),
     categoryId: result.category.id,

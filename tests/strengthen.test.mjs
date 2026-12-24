@@ -101,3 +101,11 @@ test("brand the category no longer carries: its sentences, list items and table 
   assert.ok(r.below.includes("انتخاب به ولتاژ بستگی دارد.") && !r.below.includes("پارس فانال، برند"));
   assert.equal(r.removed.length, 4);
 });
+
+test("category-products answer: any wrapper, stock as boolean / string / number, inactive sellers marked", async () => {
+  const { parseCategoryProducts } = await jiti.import("../src/lib/content/storeApi.ts");
+  assert.deepEqual(parseCategoryProducts({ products: [{ id: 1, name: "الف", instock: "instock", seller: true }, { id: 2, name: "ب", instock: "outofstock", seller: 0 }, { id: 3, name: "" }] }),
+    [{ id: 1, name: "الف", inStock: true, seller: true }, { id: 2, name: "ب", inStock: false, seller: false }]);
+  assert.equal(parseCategoryProducts([{ id: 5, name: "ج", instock: true }])[0].seller, true);
+  assert.deepEqual(parseCategoryProducts({ items: "x" }), []);
+});

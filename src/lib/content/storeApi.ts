@@ -48,13 +48,15 @@ export class StoreApiError extends Error {
   }
 }
 
-const sent: number[] = [];
-/** Keep under PER_MINUTE requests in any 60 s window (one process; the store enforces 60). */
-async function slot(): Promise<void> {
+const buckets = new Map<string, number[]>();
+/** Keep under the limit in any 60 s window (one process): 50 for most routes (the store enforces 60), more for the product list. */
+async function slot(bucket = 'default', limit = PER_MINUTE): Promise<void> {
+  let sent = buckets.get(bucket);
+  if (!sent) buckets.set(bucket, (sent = []));
   for (;;) {
     const now = Date.now();
     while (sent.length && now - sent[0] > 60_000) sent.shift();
-    if (sent.length < PER_MINUTE) {
+    if (sent.length < limit) {
       sent.push(now);
       return;
     }
@@ -65,13 +67,13 @@ async function slot(): Promise<void> {
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /** One GET with the key; 429 waits for Retry-After (max 60 s), a 5xx or network error is retried once. */
-export async function storeApiGet<T>(path: string, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<T> {
+export async function storeApiGet<T>(path: string, opts: { timeoutMs?: number; signal?: AbortSignal; bucket?: string; perMinute?: number } = {}): Promise<T> {
   const key = storeApiKey();
   if (!key) throw new StoreApiError('STORE_CONTENT_API_KEY تنظیم نشده است.', 0);
   let last: StoreApiError | undefined;
   for (let attempt = 1; attempt <= 3; attempt++) {
     opts.signal?.throwIfAborted();
-    await slot();
+    await slot(opts.bucket, opts.perMinute);
     const timeout = AbortSignal.timeout(opts.timeoutMs ?? 15_000);
     let res: Response;
     try {
@@ -206,6 +208,28 @@ export async function briefsOf(ids: number[], signal?: AbortSignal): Promise<Map
     for (const [id, v] of briefCache) if (Date.now() - v.at > BRIEF_TTL_MS) briefCache.delete(id);
   }
   return out;
+}
+
+/**
+ * Every product of a category in one request (caravansanat-core, 2026-12-24): id, name, stock status, whether it has
+ * an active seller. Subcategories included; the store caches the answer for 6 hours and allows 600 requests a minute.
+ */
+export interface CategoryProduct { id: number; name: string; inStock: boolean; seller: boolean }
+export async function categoryProducts(id: number, signal?: AbortSignal): Promise<CategoryProduct[]> {
+  const r = await storeApiGet<unknown>(`/category-products?id=${id}`, { signal, bucket: 'products', perMinute: 500, timeoutMs: 30_000 });
+  return parseCategoryProducts(r);
+}
+
+/** The answer's list, whatever it is wrapped in; stock as boolean, 'instock'/'outofstock' or 1/0. Pure. */
+export function parseCategoryProducts(r: unknown): CategoryProduct[] {
+  const o = r as Record<string, unknown> | unknown[];
+  const list = Array.isArray(o) ? o : ((o?.products ?? o?.items ?? o?.data ?? []) as unknown[]);
+  if (!Array.isArray(list)) return [];
+  const yes = (v: unknown) => v === true || v === 1 || v === '1' || (typeof v === 'string' && /^(instock|in_stock|onbackorder|yes|true)$/i.test(v));
+  return list
+    .map(x => x as Record<string, unknown>)
+    .filter(x => x && typeof x.name === 'string' && x.name.trim())
+    .map(x => ({ id: Number(x.id) || 0, name: String(x.name), inStock: yes(x.instock ?? x.in_stock), seller: x.seller === undefined ? true : yes(x.seller) }));
 }
 
 /** For tests. */
