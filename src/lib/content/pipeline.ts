@@ -559,7 +559,8 @@ async function runCategoryContentInner(
       above: current.above,
       below: current.below,
       sheet,
-      types: [...(products.catalog?.subcategories ?? []), ...(products.catalog?.families.map(f => ({ name: f.family, count: f.count })) ?? [])],
+      // subcategories, and only the larger product families (small families are noisy product-name fragments)
+      types: [...(products.catalog?.subcategories ?? []), ...(products.catalog?.families.filter(f => f.count >= 5).map(f => ({ name: f.family, count: f.count })) ?? [])],
       brands: products.brands,
     });
     strengthen!.gaps = gaps;
@@ -778,7 +779,7 @@ async function runCategoryContentInner(
     if (fc.remaining.length) {
       const cut = cutUnsupported(draft!, fc.remaining.map(f => f.quote));
       if (cut.removed.length) {
-        draft = { ...draft!, above: cut.above, below: cut.below };
+        draft = { ...draft!, above: cut.above, below: dropEmptyHeadings(cut.below) };
         fc.removed = cut.removed;
         fc.remaining = fc.remaining.filter(f => !cut.removedQuotes.includes(f.quote));
       }
@@ -1008,6 +1009,30 @@ const squash = (t: string) => t.replace(/\u200c/g, ' ').replace(/[*_`]/g, '').re
  * Remove what the checker still flags after the repairs: the table row, list item or sentence that holds the quote.
  * Headings are never cut. Done by code, so nothing unsupported reaches the store even if a model keeps repeating it.
  */
+/**
+ * After cutting sentences: a heading left with nothing under it (a question whose answer was cut, a section emptied
+ * by the cut) and a table left with only its header row are removed. Pure, for tests.
+ */
+export function dropEmptyHeadings(md: string): string {
+  let out = md.replace(/^\|[^\n]*\|\n\|[\s\-:|]+\|[ \t]*(?=\n\s*\n|\n?$)/gm, '');
+  for (let pass = 0; pass < 4; pass++) {
+    const blocks = out.split(/(?=^#{2,6}\s)/m);
+    const level = (b: string) => (b.match(/^(#{2,6})\s/)?.[1].length ?? 0);
+    const kept = blocks.filter((b, i) => {
+      const lv = level(b);
+      if (!lv) return true;
+      const body = b.replace(/^[^\n]*\n?/, '').trim();
+      if (body) return true;
+      const next = blocks[i + 1];
+      return !!next && level(next) > lv;
+    });
+    const joined = kept.join('').replace(/\n{3,}/g, '\n\n').trim();
+    if (joined === out) break;
+    out = joined;
+  }
+  return out;
+}
+
 export function cutUnsupported(d: { above: string; below: string }, quotes: string[]): { above: string; below: string; removed: string[]; removedQuotes: string[] } {
   const removed: string[] = [];
   const removedQuotes: string[] = [];

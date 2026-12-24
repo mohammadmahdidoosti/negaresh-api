@@ -183,7 +183,20 @@ export function findGaps(input: {
     // a topic is covered by a heading about it or the whole phrase in the text, not by its words scattered around
     sections: (input.sheet?.sections ?? []).filter(s => !t.includes(norm(s)) && !covered(s, headings)).slice(0, 4),
     types: input.types.filter(x => x.count >= 2 && norm(x.name).length >= 3 && !t.includes(norm(x.name))).slice(0, 6).map(x => `${x.name} (${x.count})`),
-    brands: input.brands.filter(b => b.count >= 2 && norm(b.brand).length >= 2 && !t.includes(norm(b.brand))).slice(0, 6).map(b => b.brand),
+    // one entry per brand («ال‌اس» and «ال‌اس (LS)» are the same); a brand the text names in either form is covered
+    brands: (() => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const b of input.brands) {
+        const base = norm(b.brand.replace(/\(.*?\)/g, '')).trim();
+        const latin = b.brand.match(/\(([^)]+)\)/)?.[1];
+        if (b.count < 2 || base.length < 2 || seen.has(base)) continue;
+        seen.add(base);
+        if (t.includes(base) || (latin && t.includes(norm(latin)))) continue;
+        out.push(b.brand);
+      }
+      return out.slice(0, 6);
+    })(),
     needAbove: input.above.trim().split(/\s+/).length < 25,
   };
 }
@@ -204,7 +217,10 @@ export function strengthenMessages(input: {
   const system = `تو ویراستار ارشد محتوای فروشگاه «کاروان صنعت» هستی. راهنمای فعلی صفحهٔ دستهٔ «${input.name}» خوب است و عوض نمی‌شود؛ فقط چیزهایی را که کم دارد، کوتاه و دقیق اضافه می‌کنی.
 قواعد:
 - متن فعلی را بازنویسی نکن و از آن چیزی برنگردان؛ فقط بخش‌های تازه بنویس.
-- هر مورد فهرست را فقط اگر متن فعلی واقعاً جوابش را نداده بنویس؛ اگر داده، کنارش بگذار. چیزی را که در متن هست تکرار نکن.
+- هر مورد فهرست را فقط اگر متن فعلی واقعاً جوابش را نداده بنویس؛ اگر داده، کنارش بگذار. چیزی را که در متن هست تکرار نکن و یک نکته را هم در بخش تازه و هم در سؤال تازه نیاور.
+- موضوع یا سؤالی را که کاتالوگ و نام محصولات این دسته پشتوانه‌اش نیستند (مثلاً گریدی که در دسته محصولی ندارد) ننویس؛ یک بخش کلی و توخالی بدتر از نبودنش است.
+- فهرست خشک زیردسته‌ها یا برندها ننویس. انواع تازه را با کاربرد و تفاوتشان توضیح بده؛ برندهای نام‌نبرده را در یک جمله در جای مناسب بیاور، نه در یک بخش جدا.
+- هر سؤال تازه حتماً پاسخ کامل داشته باشد.
 - هیچ عدد، سایز، مدل، برند، استاندارد، گواهی، قیمت، زمان ارسال یا گارانتی ننویس مگر در برگهٔ کاتالوگ، نام محصولات یا واقعیت‌های داده‌شده آمده باشد. اگر داده نیست، کلی و بدون عدد بنویس یا آن مورد را ننویس.
 - کاروان صنعت فروشگاه است: «نمایندگی»، «مجاز»، «رسمی»، «بهترین»، «کارگاه ما»، «ناوگان ما»، «همان روز» و «فوری» ننویس. تجربهٔ شخصی نساز.
 - نیم‌فاصلهٔ استاندارد و اعداد فارسی. نام دسته «${input.name}» دقیقاً به همین شکل.

@@ -66,3 +66,17 @@ test("sheets of merged categories join the survivor's, own items first and witho
   assert.ok(mergedSources(29278).includes(50695));
   assert.deepEqual(mergedSources(undefined), []);
 });
+
+test("after a cut: empty headings and header-only tables go, headings with subsections stay", async () => {
+  const { dropEmptyHeadings } = await jiti.import("../src/lib/content/pipeline.ts");
+  const md = "## الف\n\nمتن.\n\n## سوالات متداول\n\n### سؤال بی‌جواب؟\n\n### سؤال با جواب؟\n\nجواب.\n\n## جدول\n\n| a | b |\n| --- | --- |\n\n## خالی\n\n## پایان\n\nدعوت.";
+  const out = dropEmptyHeadings(md);
+  assert.ok(!out.includes("سؤال بی‌جواب") && !out.includes("## خالی") && !out.includes("## جدول") && !out.includes("| a |"));
+  assert.ok(out.includes("## سوالات متداول") && out.includes("### سؤال با جواب؟") && out.includes("## پایان"));
+  assert.equal(dropEmptyHeadings("## الف\n\nمتن."), "## الف\n\nمتن.");
+});
+
+test("brand gaps: one entry per brand, a brand named in its Latin form is covered", () => {
+  const g = findGaps({ above: "متن بالای لیست با بیش از بیست و پنج کلمه برای اینکه نیاز به نوشتن دوباره نباشد و همه چیز درست بماند و تست بگذرد و کار تمام شود.", below: "## الف\n\nبرند LS رایج است.", sheet: null, types: [], brands: [{ brand: "ال‌اس", count: 5 }, { brand: "ال‌اس (LS)", count: 4 }, { brand: "هیمل", count: 3 }, { brand: "هیمل (Himel)", count: 2 }] });
+  assert.deepEqual(g.brands, ["ال‌اس", "هیمل"]);
+});
