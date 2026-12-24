@@ -41,3 +41,32 @@ export function overlap(a: string[], b: string[]): { urls: number; domains: numb
   const db = new Set(b.map(dom));
   return { urls: a.filter((u) => sb.has(u)).length, domains: [...da].filter((d) => db.has(d)).length };
 }
+
+export interface SerpFull {
+  q: string;
+  organic: Array<{ title: string; link: string; snippet: string }>;
+  related: string[];
+  questions: string[];
+}
+
+/** One Google result page through Serper with what keyword research needs: results, related searches, People also ask. */
+export async function serpFull(q: string, gl = 'ir', hl = 'fa'): Promise<SerpFull> {
+  const r = await fetch('https://google.serper.dev/search', {
+    method: 'POST',
+    headers: { 'X-API-KEY': process.env.SERPER_API_KEY ?? '', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ q, gl, hl, num: 10 }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!r.ok) throw new Error(`Serper ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j = (await r.json()) as {
+    organic?: Array<{ title?: string; link: string; snippet?: string }>;
+    relatedSearches?: Array<{ query: string }>;
+    peopleAlsoAsk?: Array<{ question: string }>;
+  };
+  return {
+    q,
+    organic: (j.organic ?? []).slice(0, 10).map(o => ({ title: o.title ?? '', link: o.link, snippet: (o.snippet ?? '').slice(0, 200) })),
+    related: (j.relatedSearches ?? []).map(x => x.query).filter(Boolean),
+    questions: (j.peopleAlsoAsk ?? []).map(x => x.question).filter(Boolean),
+  };
+}

@@ -39,7 +39,7 @@ export function intentOf(q: string): Intent {
 export const PREFIXES = ['قیمت', 'خرید', 'انواع', 'مشخصات'];
 export const SUFFIXES = ['قیمت', 'خرید', 'سایز', 'مدل', 'برند', 'چیست', 'فرق', 'نصب', 'عمده', 'نمایندگی'];
 
-async function suggest(q: string, signal?: AbortSignal): Promise<string[]> {
+export async function suggest(q: string, signal?: AbortSignal): Promise<string[]> {
   const url = `https://suggestqueries.google.com/complete/search?client=firefox&hl=fa&gl=ir&ie=utf-8&oe=utf-8&q=${encodeURIComponent(q)}`;
   const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`Suggest HTTP ${res.status}`);
