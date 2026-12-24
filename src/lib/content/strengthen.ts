@@ -61,9 +61,12 @@ export function storeGuideMarkdown(html: string): string {
   const block = /<(h[1-6]|p|ul|ol|table|blockquote)\b[^>]*>([\s\S]*?)<\/\1>/gi;
   let m: RegExpExecArray | null;
   let last = 0;
+  // text outside <p> (hand-edited descriptions): blank lines and double <br> separate its paragraphs
   const loose = (s: string) => {
-    const t = inline(s);
-    if (t) out.push(t);
+    for (const part of s.split(/(?:<br\s*\/?>\s*){2,}|\n\s*\n/i)) {
+      const t = inline(part);
+      if (t) out.push(t);
+    }
   };
   while ((m = block.exec(h))) {
     if (m.index > last) loose(h.slice(last, m.index));

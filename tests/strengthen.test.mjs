@@ -80,3 +80,14 @@ test("brand gaps: one entry per brand, a brand named in its Latin form is covere
   const g = findGaps({ above: "متن بالای لیست با بیش از بیست و پنج کلمه برای اینکه نیاز به نوشتن دوباره نباشد و همه چیز درست بماند و تست بگذرد و کار تمام شود.", below: "## الف\n\nبرند LS رایج است.", sheet: null, types: [], brands: [{ brand: "ال‌اس", count: 5 }, { brand: "ال‌اس (LS)", count: 4 }, { brand: "هیمل", count: 3 }, { brand: "هیمل (Himel)", count: 2 }] });
   assert.deepEqual(g.brands, ["ال‌اس", "هیمل"]);
 });
+
+test("loose text in the store description keeps its paragraphs; a cut never drops a long paragraph whole", async () => {
+  const md = storeGuideMarkdown("<h2>الف</h2>متن اول.<br><br>متن دوم.\n\nمتن سوم.");
+  assert.equal(md, "## الف\n\nمتن اول.\n\nمتن دوم.\n\nمتن سوم.");
+  const { cutUnsupported } = await jiti.import("../src/lib/content/pipeline.ts");
+  const long = "جملهٔ اول درست است. " + "جملهٔ میانی ".repeat(80) + "جملهٔ آخر هم درست است.";
+  const r = cutUnsupported({ above: "", below: `## الف\n\n${long}` }, ["این عبارت در متن نیست و چند جمله را می‌گیرد. دوم"]);
+  assert.equal(r.removed.length, 0);
+  const r2 = cutUnsupported({ above: "", below: "## الف\n\nسایز ۱۲ دارد. رنگ قرمز هم دارد. بقیه درست است." }, ["سایز ۱۲ دارد. رنگ قرمز"]);
+  assert.ok(r2.below.includes("بقیه درست است.") && !r2.below.includes("سایز ۱۲"));
+});

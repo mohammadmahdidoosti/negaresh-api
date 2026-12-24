@@ -1058,7 +1058,20 @@ export function cutUnsupported(d: { above: string; below: string }, quotes: stri
         lines[i] = sentences.join(' ');
         return lines.join('\n').replace(/\n{3,}/g, '\n\n');
       }
-      // the quote runs across sentences: drop the whole paragraph
+      // the quote runs across sentences: drop the sentences it touches, or a short paragraph whole
+      const head = q.slice(0, Math.max(8, Math.floor(q.length / 2)));
+      const tail = q.slice(-Math.max(8, Math.floor(q.length / 2)));
+      const a = sentences.findIndex(x => squash(x).includes(head));
+      if (a >= 0) {
+        const b = sentences.findIndex((x, j) => j >= a && squash(x).includes(tail));
+        const end = b >= a && b - a <= 2 ? b : a;
+        removed.push(squash(sentences.slice(a, end + 1).join(' ')).slice(0, 160));
+        sentences.splice(a, end - a + 1);
+        lines[i] = sentences.join(' ');
+        return lines.join('\n').replace(/\n{3,}/g, '\n\n');
+      }
+      // never a long paragraph: a cut must not take a large part of the guide
+      if (line.length > 700) continue;
       removed.push(squash(line).slice(0, 160));
       lines.splice(i, 1);
       return lines.join('\n').replace(/\n{3,}/g, '\n\n');
