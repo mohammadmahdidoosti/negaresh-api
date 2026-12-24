@@ -9,6 +9,8 @@ import { getCategory } from './taxonomy';
 const STATE = 'relink:state';
 const LOCK = 'relink:lock';
 export const RELINK_LAST = 'relink:last';
+/** Live worker count of the running refresh (PATCH /relink changes it without a restart). */
+const WORKERS = 'relink:workers';
 const g = globalThis as { __negareshRelink?: { running: boolean } };
 const flag = (g.__negareshRelink ??= { running: false });
 
@@ -17,6 +19,14 @@ export async function relinkStatus() {
   const raw = client ? await client.get(STATE) : null;
   const locked = client ? !!(await client.get(LOCK)) : false;
   return { running: flag.running || locked, ...(raw ? JSON.parse(raw) : {}) };
+}
+
+/** Change the worker count of the running refresh (1–16); picked up within 15 seconds. */
+export async function setRelinkWorkers(n: number): Promise<number> {
+  const client = await kv();
+  const w = relinkWorkers(n);
+  if (client) await client.set(WORKERS, String(w));
+  return w;
 }
 
 /** One run at a time across route bundles and instances (Redis lock, renewed while running). */
@@ -53,12 +63,20 @@ async function runRelink(concurrency?: number) {
     if (!prev || r.createdAt > prev.createdAt) newest.set(r.category.id, { resultId: r.resultId, createdAt: r.createdAt });
   }
   const queue = [...newest.values()].map(v => v.resultId);
-  const state = { startedAt: new Date().toISOString(), workers: relinkWorkers(concurrency), total: queue.length, done: 0, updated: 0, same: 0, unpublished: 0, missing: 0, errors: 0, lastErrors: [] as string[] };
+  await client.set(WORKERS, String(relinkWorkers(concurrency)));
+  let target = relinkWorkers(concurrency);
+  const poll = setInterval(() => void client.get(WORKERS).then(v => (target = relinkWorkers(Number(v) || undefined))).catch(() => undefined), 15_000);
+  const state = { startedAt: new Date().toISOString(), workers: target, total: queue.length, done: 0, updated: 0, same: 0, unpublished: 0, missing: 0, errors: 0, lastErrors: [] as string[] };
   const save = () => client.set(STATE, JSON.stringify(state)).catch(() => undefined);
   await save();
   await Promise.all(
-    Array.from({ length: relinkWorkers(concurrency) }, async () => {
+    Array.from({ length: 16 }, async (_, slot) => {
       while (queue.length) {
+        // a worker above the live count waits (the count can be lowered or raised while running)
+        if (slot >= target) {
+          await new Promise(resolve => setTimeout(resolve, 5000));
+          continue;
+        }
         const id = queue.shift()!;
         try {
           const r = await getResult(id);
@@ -68,10 +86,12 @@ async function runRelink(concurrency?: number) {
           state.lastErrors = [String(error instanceof Error ? error.message : error).slice(0, 160), ...state.lastErrors].slice(0, 5);
         }
         state.done += 1;
+        state.workers = target;
         if (state.done % 25 === 0) await save();
       }
     }),
   );
+  clearInterval(poll);
   await save();
   await client.set(RELINK_LAST, new Date().toISOString());
 }

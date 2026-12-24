@@ -1,9 +1,10 @@
 /**
  * GET  /api/v1/content/relink — progress of the internal links refresh.
+ * PATCH /api/v1/content/relink { concurrency: 1–16 } — change the workers of the running refresh, without a restart.
  * POST /api/v1/content/relink { confirm: true, concurrency?: 1–16 } — start it (rebuilds descriptions of published categories in the background).
  */
 import { requireApiKey } from '@/lib/api/auth';
-import { relinkStatus, startRelink } from '@/lib/content/relink';
+import { relinkStatus, setRelinkWorkers, startRelink } from '@/lib/content/relink';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,4 +22,13 @@ export async function POST(request: Request) {
   if (body.confirm !== true) return Response.json({ ok: false, error: { code: 'confirm_required', message: 'confirm: true لازم است.' } }, { status: 400 });
   const started = await startRelink(typeof body.concurrency === 'number' ? body.concurrency : undefined);
   return Response.json({ ok: true, started, ...(await relinkStatus()) });
+}
+
+export async function PATCH(request: Request) {
+  const denied = requireApiKey(request);
+  if (denied) return denied;
+  const body = (await request.json().catch(() => ({}))) as { concurrency?: number };
+  if (typeof body.concurrency !== 'number') return Response.json({ ok: false, error: { code: 'invalid_body', message: 'concurrency (۱ تا ۱۶) لازم است.' } }, { status: 400 });
+  const workers = await setRelinkWorkers(body.concurrency);
+  return Response.json({ ok: true, workers, ...(await relinkStatus()) });
 }
