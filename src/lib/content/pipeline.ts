@@ -930,8 +930,16 @@ async function runCategoryContentInner(
   // was written). Holding the page back would keep that very sentence live, so the sentences naming it are cut instead.
   const foreign = current ? qa.checks.find(c => c.id === 'brands' && c.level === 'fail')?.detail : undefined;
   if (foreign) {
-    const cut = cutBrandMentions(content, foreign.split('،').map(b => b.trim()).filter(Boolean));
-    if (cut.removed.length) {
+    const names = foreign.split('،').map(b => b.trim()).filter(Boolean);
+    const cut = cutBrandMentions(content, names);
+    const metaTitle = cutBrandFromMeta(content.metaTitle ?? '', names);
+    const metaDescription = cutBrandFromMeta(content.metaDescription ?? '', names);
+    const metaChanged = metaTitle !== (content.metaTitle ?? '') || metaDescription !== (content.metaDescription ?? '');
+    if (metaChanged) {
+      content.metaTitle = metaTitle;
+      content.metaDescription = metaDescription;
+    }
+    if (cut.removed.length || metaChanged) {
       content.above = cut.above;
       content.below = dropEmptyHeadings(cut.below);
       if (factCheck) factCheck.removed = [...(factCheck.removed ?? []), ...cut.removed];
@@ -1031,20 +1039,34 @@ const squash = (t: string) => t.replace(/\u200c/g, ' ').replace(/[*_`]/g, '').re
  * Headings are never cut. Done by code, so nothing unsupported reaches the store even if a model keeps repeating it.
  */
 /**
- * Sentences (or list items / table rows) that name one of these brands, removed. Headings are left alone. Pure.
+ * Sentences (or list items / table rows) that name one of these brands, removed. A heading that names one (usually a
+ * question such as «آیا X در این دسته موجود است؟») is removed with its whole section, since the answer is about it.
+ * Words are matched the way the QA check matches them (letters and digits only), so a cut always clears the check. Pure.
  */
 export function cutBrandMentions(d: { above: string; below: string }, brands: string[]): { above: string; below: string; removed: string[] } {
-  const keys = brands.map(b => norm(b)).filter(k => k.length >= 2);
+  const keys = brands.map(b => norm(b).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()).filter(k => k.length >= 2);
   const removed: string[] = [];
   const names = (t: string) => {
-    const n = ` ${norm(t).replace(/[.،,:؛!؟?()«»"'*|]/g, ' ').replace(/\s+/g, ' ')} `;
+    const n = ` ${norm(t).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
     return keys.some(k => n.includes(` ${k} `));
   };
-  const clean = (text: string) =>
-    text
+  const clean = (text: string) => {
+    let skipBelow = 0; // inside a removed section: its heading level
+    return text
       .split('\n')
       .flatMap(line => {
-        if (/^\s*#/.test(line) || !names(line)) return [line];
+        const h = line.match(/^\s*(#{1,6})\s/);
+        if (h) {
+          const level = h[1].length;
+          if (skipBelow && level > skipBelow) return [];
+          skipBelow = 0;
+          if (!names(line)) return [line];
+          skipBelow = level;
+          removed.push(line.trim().slice(0, 160));
+          return [];
+        }
+        if (skipBelow) return [];
+        if (!names(line)) return [line];
         if (/^\s*\|/.test(line) || /^\s*([-*+]|\d+[.)])\s/.test(line)) {
           removed.push(line.trim().slice(0, 160));
           return [];
@@ -1060,7 +1082,44 @@ export function cutBrandMentions(d: { above: string; below: string }, brands: st
       .join('\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
+  };
   return { above: clean(d.above), below: clean(d.below), removed };
+}
+
+/**
+ * A brand the category no longer carries taken out of a meta title or description, keeping the list it stood in
+ * readable: «با برندهای الف، ب و ج» without ج becomes «با برندهای الف و ب». Pure.
+ */
+export function cutBrandFromMeta(text: string, brands: string[]): string {
+  let out = text;
+  for (const b of brands) {
+    const e = b.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (e.length < 2 || !out.includes(b.trim())) continue;
+    const end = '(?=$|[\\s،؛.,:)!؟?])';
+    const lastAnd = new RegExp(`\\s+و\\s+${e}${end}`);
+    const m = out.match(lastAnd);
+    if (m && m.index !== undefined) {
+      // «الف، ب و ج» → «الف و ب»: the comma before the new last item becomes «و»
+      const before = out.slice(0, m.index);
+      const comma = before.lastIndexOf('، ');
+      const clauseStart = Math.max(before.lastIndexOf('؛'), before.lastIndexOf('.'), before.lastIndexOf(':'));
+      const lastItem = comma > clauseStart ? before.slice(comma + 2) : '';
+      const sameList = lastItem && lastItem.trim().split(/\s+/).length <= 3 && !/\sو\s/.test(lastItem);
+      const head = sameList ? `${before.slice(0, comma)} و ${lastItem}` : before;
+      out = head + out.slice(m.index + m[0].length);
+      continue;
+    }
+    const replaced = out
+      .replace(new RegExp(`(^|[\\s(])${e}\\s*،\\s*`), '$1')
+      .replace(new RegExp(`\\s*،\\s*${e}${end}`), '')
+      .replace(new RegExp(`(^|[\\s(])${e}\\s+و\\s+`), '$1');
+    out = replaced !== out ? replaced : out.replace(new RegExp(`\\s*${e}${end}`), '');
+  }
+  return out
+    .replace(/\s*(با|از)\s+(برند|برندهای|برند‌های)(?=\s*($|[؛.,:،]))/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([،؛.,])/g, '$1')
+    .trim();
 }
 
 /** A brief with nothing in it (strengthen mode writes its additions from the catalog). */

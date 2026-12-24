@@ -109,3 +109,22 @@ test("category-products answer: any wrapper, stock as boolean / string / number,
   assert.equal(parseCategoryProducts([{ id: 5, name: "ج", instock: true }])[0].seller, true);
   assert.deepEqual(parseCategoryProducts({ items: "x" }), []);
 });
+
+test("brand in a heading: the heading goes with its section; nested headings under it too", async () => {
+  const { cutBrandMentions } = await jiti.import("../src/lib/content/pipeline.ts");
+  const d = { above: "متن بالا.", below: "## انواع\n\nنوع اول خوب است.\n\n### آیا حاشیه‌زن اشتیل در این دسته وجود دارد؟\n\nخیر، در حال حاضر موجود نیست.\n\n#### جزئیات\n\nتوضیح.\n\n### نکته نگهداری\n\nروغن‌کاری کنید.\n\n## علم دوش حمام میراب/قهرمان\n\nمتن." };
+  const r = cutBrandMentions(d, ["اشتیل", "میراب"]);
+  assert.ok(r.below.includes("نوع اول خوب است.") && r.below.includes("### نکته نگهداری") && r.below.includes("روغن‌کاری کنید."));
+  assert.ok(!r.below.includes("اشتیل") && !r.below.includes("موجود نیست") && !r.below.includes("جزئیات") && !r.below.includes("میراب"));
+  assert.equal(r.removed.length, 2);
+});
+
+test("brand taken out of a meta description keeps the list readable", async () => {
+  const { cutBrandFromMeta } = await jiti.import("../src/lib/content/pipeline.ts");
+  assert.equal(cutBrandFromMeta("دستگاه دوخت پدالی، ریلی و کن سیلر با برندهای اس‌کاام، مکانیک و البرز؛ عرض‌های 60 تا 140", ["البرز"]),
+    "دستگاه دوخت پدالی، ریلی و کن سیلر با برندهای اس‌کاام و مکانیک؛ عرض‌های 60 تا 140");
+  assert.equal(cutBrandFromMeta("خرید یخچال با برند دانفوس و امبراکو در کاروان", ["دانفوس"]), "خرید یخچال با برند امبراکو در کاروان");
+  assert.equal(cutBrandFromMeta("کمپرسور دانفوس، امبراکو و ال‌جی؛ مشخصات", ["امبراکو"]), "کمپرسور دانفوس و ال‌جی؛ مشخصات");
+  assert.equal(cutBrandFromMeta("شیر توکار با برند البرز. ارسال به همه شهرها", ["البرز"]), "شیر توکار. ارسال به همه شهرها");
+  assert.equal(cutBrandFromMeta("بدون برند", ["البرز"]), "بدون برند");
+});
