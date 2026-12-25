@@ -32,7 +32,7 @@ export interface ProductDraft {
 
 export interface LinkTarget { name: string; url: string }
 
-const FORBIDDEN = /(بهترین|نمایندگی|نماینده رسمی|اورجینال|ارزان[‌\s]?ترین|ارسال (فوری|رایگان)|گارانتی|ضمانت|تومان|ریال|تخفیف|موجودی محدود)/;
+export const FORBIDDEN = /(بهترین|نمایندگی|نماینده رسمی|اورجینال|ارزان[‌\s]?ترین|ارسال (فوری|رایگان)|گارانتی|ضمانت|تومان|ریال|تخفیف|موجودی محدود)/;
 
 export function attributesText(p: ProductData): string {
   const a = p.attributes;

@@ -7,7 +7,7 @@
 import { createExecutionContext } from '@/lib/humanizer';
 import { usageSummary } from '@/lib/usage-ledger';
 import { categoryUrl } from './links';
-import { checkProductDraft, draftProduct, getProduct, productItem, type LinkTarget, type ProductDraft } from './products';
+import { checkProductDraft, draftProduct, FORBIDDEN, getProduct, productItem, type LinkTarget, type ProductDraft } from './products';
 import { categoryByWpId } from './taxonomy';
 import { kv } from './store';
 import { storeApiPost } from './storeApi';
@@ -70,6 +70,35 @@ export function stripUnknownLinks(md: string, links: LinkTarget[]): string {
   const canon = (u: string) => { try { return decodeURI(u).replace(/\/?$/, '/'); } catch { return u; } };
   const allowed = new Set(links.map(l => canon(l.url)));
   return md.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (m, text: string, url: string) => (allowed.has(canon(url)) ? m : text));
+}
+
+/** Words that can simply be swapped; any other banned word takes its sentence with it. */
+const SWAP: Array<[RegExp, string]> = [[/اورجینال/g, 'اصلی']];
+/** Superlatives dropped from a title or meta line (the line still reads without them). */
+const DROP_WORD = /\s*(بهترین|ارزان[‌\s]?ترین)\s*/g;
+
+/**
+ * A banned word fixed where it stands instead of writing the text again: «اورجینال» becomes «اصلی», «بهترین» is
+ * dropped from a title or meta line, and in the texts the sentence with the banned word is removed. Pure.
+ */
+export function fixBannedWords(d: ProductDraft): ProductDraft {
+  const swap = (t: string) => SWAP.reduce((acc, [re, to]) => acc.replace(re, to), t);
+  const dropSentences = (t: string) =>
+    t
+      .split('\n')
+      .map(line => {
+        const fixed = swap(line);
+        if (!FORBIDDEN.test(fixed)) return fixed;
+        if (/^\s*#/.test(fixed)) return fixed.replace(new RegExp(FORBIDDEN.source, 'g'), '').replace(/\s{2,}/g, ' ');
+        return fixed.split(/(?<=[.!؟?])\s+/).filter(x => !FORBIDDEN.test(x)).join(' ');
+      })
+      .filter((line, i, all) => line.trim() || (all[i - 1] ?? '').trim())
+      .join('\n');
+  const short = (t: string) => {
+    const fixed = swap(t).replace(DROP_WORD, ' ').trim();
+    return FORBIDDEN.test(fixed) ? fixed.replace(new RegExp(`[^،.؛]*(${FORBIDDEN.source})[^،.؛]*[،.؛]?`, 'g'), '').replace(/\s{2,}/g, ' ').trim() : fixed;
+  };
+  return { ...d, seoTitle: short(d.seoTitle), seoDescription: short(d.seoDescription), shortDescription: dropSentences(d.shortDescription), bodyMd: dropSentences(d.bodyMd), imageAlt: short(d.imageAlt) };
 }
 
 async function readState(): Promise<ProductCampaignState | null> {
@@ -181,8 +210,11 @@ async function run() {
             draft = { ...draft, bodyMd: stripUnknownLinks(draft.bodyMd, links) } as ProductDraft;
             issues = checkProductDraft(draft, links);
           }
-          // a banned word («بهترین»، «گارانتی»…): one fresh draft
-          if (issues.some(i => i.startsWith('کلمهٔ ممنوع'))) ({ draft, issues } = await draftProduct(p, links, { keyword: item.keyword, ctx }));
+          // a banned word («بهترین»، «گارانتی»…): fixed where it stands, no new draft
+          if (issues.some(i => i.startsWith('کلمهٔ ممنوع'))) {
+            draft = fixBannedWords(draft);
+            issues = checkProductDraft(draft, links);
+          }
           if (issues.length) {
             outcome = 'held';
             entry.issues = issues.slice(0, 4);

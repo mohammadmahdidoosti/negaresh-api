@@ -173,3 +173,12 @@ test("product text: invented links become plain text", async () => {
   const md = "روغن [بهران](https://karavansanat.com/category/behran/) و [روغن موتور](https://caravansanat.com/product-category/oil/).";
   assert.equal(stripUnknownLinks(md, [{ name: "روغن موتور", url: "https://caravansanat.com/product-category/oil/" }]), "روغن بهران و [روغن موتور](https://caravansanat.com/product-category/oil/).");
 });
+
+test("product text: banned words fixed in place", async () => {
+  const { fixBannedWords } = await jiti.import("../src/lib/content/productCampaign.ts");
+  const d = fixBannedWords({ seoTitle: "بهترین میکروفون یقه‌ای", seoDescription: "میکروفون یقه‌ای هالی لند، با گارانتی معتبر، برای ضبط", shortDescription: "این کالا اورجینال است. با ارسال رایگان.", bodyMd: "## معرفی\n\nاین میکروفون بهترین گزینه است. قیمت آن ۲ میلیون تومان است. باتری آن قوی است.", imageAlt: "میکروفون" });
+  assert.equal(d.seoTitle, "میکروفون یقه‌ای");
+  assert.ok(!/گارانتی/.test(d.seoDescription) && d.seoDescription.includes("هالی لند"));
+  assert.equal(d.shortDescription, "این کالا اصلی است.");
+  assert.ok(!d.bodyMd.includes("بهترین") && !d.bodyMd.includes("تومان") && d.bodyMd.includes("باتری آن قوی است.") && d.bodyMd.includes("## معرفی"));
+});
