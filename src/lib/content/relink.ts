@@ -2,7 +2,8 @@
  * Runs the internal links refresh over every category with content (newest result per category), in the
  * background, several at a time (CONTENT_RELINK_CONCURRENCY, default 8; a run can ask for its own, up to 16). Status in Redis («relink:state»); weekly from the daily schedule.
  */
-import { relinkCategory } from './publish';
+import { relinkCategory, relinkPlan } from './publish';
+import { storeApiPost } from './storeApi';
 import { getResult, kv, listResults } from './store';
 import { planLinks, structuralLinks } from './links';
 import { getCategory, wpTermIdOf } from './taxonomy';
@@ -89,6 +90,34 @@ async function runRelink(concurrency?: number, opts: { linkingToSince?: number }
   const state = { startedAt: new Date().toISOString(), workers: target, total: queue.length, done: 0, updated: 0, same: 0, unpublished: 0, missing: 0, errors: 0, lastErrors: [] as string[] };
   const save = () => client.set(STATE, JSON.stringify(state)).catch(() => undefined);
   await save();
+  // writes go to the store's batch endpoint (caravan/v1/category-content: no cache purge per category), 30 at a time
+  // and one request at a time; one flush at the end clears the caches and rebuilds the sitemap once.
+  // STORE_CATEGORY_CONTENT=off goes back to one wp/v2 write per category.
+  const batched = process.env.STORE_CATEGORY_CONTENT !== 'off';
+  const pending: Array<{ id: number; description: string }> = [];
+  let sending: Promise<void> = Promise.resolve();
+  const send = (all = false) => {
+    while (pending.length >= 30 || (all && pending.length)) {
+      const items = pending.splice(0, 30);
+      sending = sending.then(async () => {
+        try {
+          const r = await storeApiPost<{ saved?: number; unchanged?: number; errors?: unknown[] }>('/category-content', { items });
+          const errs = Array.isArray(r?.errors) ? r.errors.length : 0;
+          const before = state.updated;
+          state.updated += items.length - errs;
+          // every thousand pages the caches are cleared once, so visitors see the new links before the end
+          if (Math.floor(state.updated / 1000) > Math.floor(before / 1000)) await storeApiPost('/category-content/flush', {}).catch(() => undefined);
+          if (errs) {
+            state.errors += errs;
+            state.lastErrors = [`نوشتن گروهی: ${errs} خطا (${JSON.stringify(r.errors).slice(0, 120)})`, ...state.lastErrors].slice(0, 5);
+          }
+        } catch (error) {
+          state.errors += items.length;
+          state.lastErrors = [`نوشتن گروهی ناموفق: ${String(error instanceof Error ? error.message : error).slice(0, 120)}`, ...state.lastErrors].slice(0, 5);
+        }
+      });
+    }
+  };
   await Promise.all(
     Array.from({ length: 16 }, async (_, slot) => {
       while (queue.length) {
@@ -100,7 +129,13 @@ async function runRelink(concurrency?: number, opts: { linkingToSince?: number }
         const id = queue.shift()!;
         try {
           const r = await getResult(id);
-          if (r) state[await relinkCategory(r)] += 1;
+          if (r && batched) {
+            const plan = await relinkPlan(r);
+            if (plan.kind === 'write') {
+              pending.push({ id: plan.termId, description: plan.html });
+              send();
+            } else state[plan.kind] += 1;
+          } else if (r) state[await relinkCategory(r)] += 1;
         } catch (error) {
           state.errors += 1;
           state.lastErrors = [String(error instanceof Error ? error.message : error).slice(0, 160), ...state.lastErrors].slice(0, 5);
@@ -112,6 +147,11 @@ async function runRelink(concurrency?: number, opts: { linkingToSince?: number }
     }),
   );
   clearInterval(poll);
+  if (batched) {
+    send(true);
+    await sending;
+    if (state.updated) await storeApiPost('/category-content/flush', {}).catch(() => undefined);
+  }
   await save();
   await client.set(RELINK_LAST, new Date().toISOString());
 }

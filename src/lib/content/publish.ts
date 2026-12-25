@@ -254,26 +254,36 @@ export const storeUrl = storeBaseUrl;
  * in-text links and the related-categories list now see categories added since it was published. Categories whose
  * description is empty (never published, or held) are left alone; an unchanged description is not written.
  */
-export async function relinkCategory(result: ContentResult): Promise<'updated' | 'same' | 'unpublished' | 'missing'> {
+/**
+ * What the links refresh would write for one category: the new description (and the store term id), or why nothing
+ * is to be written. Reads the current page (a read clears no cache); the write goes in a batch (see relink.ts).
+ */
+export async function relinkPlan(result: ContentResult): Promise<{ kind: 'write'; termId: number; html: string } | { kind: 'same' | 'unpublished' | 'missing' }> {
   const cat = getCategory(result.category.id);
-  if (!cat) return 'missing';
+  if (!cat) return { kind: 'missing' };
   const term = await findTermId(cat.slug);
-  if (!term) return 'missing';
+  if (!term) return { kind: 'missing' };
   const t = await wpGet<{ description?: string; meta?: Record<string, unknown> }>(`/wp-json/wp/v2/product_cat/${term.id}?context=edit&_fields=description,meta`);
   if (t.status !== 200) throw new Error(`خواندن دسته ناموفق بود: ${t.error ?? t.status}`);
   const current = (t.data?.description ?? '').trim();
-  if (current.length < 200) return 'unpublished';
+  if (current.length < 200) return { kind: 'unpublished' };
   // where the store keeps the FAQ in its own field, publishing wrote the guide without it: the refresh does the same
   const meta = t.data?.meta && !Array.isArray(t.data.meta) ? t.data.meta : {};
   const split = descriptionHtml(result, { splitFaq: true });
   const html = FAQ_META in meta && split.faq.length ? split.html : descriptionHtml(result).html;
-  if (html === current) return 'same';
+  if (html === current) return { kind: 'same' };
   const client = await kv();
   if (client) {
     await client.lPush(`relink:backup:${result.category.id}`, JSON.stringify({ at: new Date().toISOString(), termId: term.id, description: current }));
     await client.lTrim(`relink:backup:${result.category.id}`, 0, 2);
   }
-  const w = await wpSend(`/wp-json/wp/v2/product_cat/${term.id}`, { description: html });
+  return { kind: 'write', termId: term.id, html };
+}
+
+export async function relinkCategory(result: ContentResult): Promise<'updated' | 'same' | 'unpublished' | 'missing'> {
+  const plan = await relinkPlan(result);
+  if (plan.kind !== 'write') return plan.kind;
+  const w = await wpSend(`/wp-json/wp/v2/product_cat/${plan.termId}`, { description: plan.html });
   if (w.status !== 200) throw new Error(`نوشتن دسته ناموفق بود: ${w.error ?? w.status}`);
   return 'updated';
 }
