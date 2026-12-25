@@ -186,6 +186,8 @@ async function run() {
         state = (await readState()) ?? state;
         if (!state || state.status !== 'running') return;
         if (slot >= state.concurrency) {
+          // a spare worker: wait while there is work for the others, stop when the queue is empty
+          if ((await client.lLen(K.queue)) === 0) return;
           await new Promise(r => setTimeout(r, 5000));
           continue;
         }
