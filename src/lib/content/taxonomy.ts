@@ -269,6 +269,19 @@ export function wpTermIdOf(id: string): number | undefined {
   return wpIdMap.get(id) ?? (/^w\d+$/.test(id) ? Number(id.slice(1)) : undefined);
 }
 
+/** Categories the store has merged away: product count 0 (out of links, related blocks and refreshes). Returns how many changed. */
+export function markMerged(wpIds: Set<number>): number {
+  let n = 0;
+  for (const cat of load().byId.values()) {
+    const wp = wpTermIdOf(cat.id);
+    if (wp !== undefined && wpIds.has(wp) && cat.products > 0) {
+      cat.products = 0;
+      n++;
+    }
+  }
+  return n;
+}
+
 export function applyOverlay(o: TaxonomyOverlay): { counts: number; added: number; moved: number } {
   return applyOverlayTo(load(), o);
 }

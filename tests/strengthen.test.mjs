@@ -182,3 +182,9 @@ test("product text: banned words fixed in place", async () => {
   assert.equal(d.shortDescription, "این کالا اصلی است.");
   assert.ok(!d.bodyMd.includes("بهترین") && !d.bodyMd.includes("تومان") && d.bodyMd.includes("باتری آن قوی است.") && d.bodyMd.includes("## معرفی"));
 });
+
+test("merged categories from the batch endpoint's errors", async () => {
+  const { mergedFromErrors } = await jiti.import("../src/lib/content/merged.ts");
+  assert.deepEqual(mergedFromErrors([{ id: 4180, error: "merged_category" }, { id: 5, error: "not_found" }, { id: "6259", error: "merged_category" }, null]), [4180, 6259]);
+  assert.deepEqual(mergedFromErrors(undefined), []);
+});

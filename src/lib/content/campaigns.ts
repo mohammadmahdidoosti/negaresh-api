@@ -570,6 +570,8 @@ export function startCampaignWorker(): void {
     // keep looking for work: a resume, a new campaign or a free slot
     setInterval(() => void tick(), 15_000).unref?.();
     setInterval(() => void heartbeat(), HEARTBEAT_MS).unref?.();
+    // categories the store merged away stay out of links and related blocks after a restart
+    void import('./merged').then(m => m.applyMerged()).catch(() => undefined);
   }
   void tick();
 }

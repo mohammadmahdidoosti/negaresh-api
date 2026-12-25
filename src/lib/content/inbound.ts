@@ -26,6 +26,7 @@ export function bucketOf(n: number): string {
 }
 
 export async function computeInbound(): Promise<InboundReport> {
+  await import('./merged').then(m => m.applyMerged()).catch(() => undefined);
   const newest = new Map<string, Awaited<ReturnType<typeof listResults>>[number]>();
   for (const r of await listResults()) if (!newest.has(r.category.id)) newest.set(r.category.id, r);
   const inbound = new Map<string, number>();

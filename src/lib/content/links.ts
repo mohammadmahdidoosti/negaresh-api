@@ -38,6 +38,11 @@ const flat = (s: string) => norm(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 let cache: { at: number; byName: Map<string, LinkTarget[]>; names: string[]; rank: Map<string, number>; maxWords: number } | undefined;
 
+/** Forget the cached dictionary (after categories were taken out of the tree). */
+export function resetLinkDictionary(): void {
+  cache = undefined;
+}
+
 /** Name → candidate categories, for every category that has products. */
 export function linkDictionary() {
   if (cache && Date.now() - cache.at < 3600_000) return cache;

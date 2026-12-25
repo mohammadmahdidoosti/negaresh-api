@@ -4,9 +4,10 @@
  */
 import { relinkCategory, relinkPlan } from './publish';
 import { storeApiPost } from './storeApi';
+import { applyMerged, knownMerged, mergedFromErrors, probeMerged, rememberMerged } from './merged';
 import { getResult, kv, listResults } from './store';
 import { planLinks, structuralLinks } from './links';
-import { getCategory, wpTermIdOf } from './taxonomy';
+import { getCategory, searchCategories, wpTermIdOf } from './taxonomy';
 
 const STATE = 'relink:state';
 const LOCK = 'relink:lock';
@@ -32,7 +33,7 @@ export async function setRelinkWorkers(n: number): Promise<number> {
 }
 
 /** One run at a time across route bundles and instances (Redis lock, renewed while running). */
-export async function startRelink(concurrency?: number, opts: { linkingToSince?: number } = {}): Promise<boolean> {
+export async function startRelink(concurrency?: number, opts: { linkingToSince?: number; mergedFix?: boolean } = {}): Promise<boolean> {
   if (flag.running) return false;
   const client = await kv();
   if (!client || !(await client.set(LOCK, '1', { NX: true, EX: 90 }))) return false;
@@ -52,9 +53,16 @@ export function relinkWorkers(asked?: number, env = process.env.CONTENT_RELINK_C
   return Math.max(1, Math.min(16, Math.floor(n)));
 }
 
-async function runRelink(concurrency?: number, opts: { linkingToSince?: number } = {}) {
+async function runRelink(concurrency?: number, opts: { linkingToSince?: number; mergedFix?: boolean } = {}) {
   const client = await kv();
   if (!client) return;
+  // merged categories: with mergedFix, ask the store about every category Negaresh counts products for, then keep only
+  // the pages that still link to a merged one; otherwise just take the known ones out of the tree first
+  let merged = new Set<number>();
+  if (opts.mergedFix) {
+    const ids = searchCategories('', { hasProducts: true, limit: 1_000_000 }).map(c => wpTermIdOf(c.id)).filter((n): n is number => !!n);
+    merged = new Set([...(await knownMerged()), ...(await probeMerged(ids))]);
+  } else await applyMerged();
   const newest = new Map<string, { resultId: string; createdAt: string }>();
   const results = await listResults();
   const byId = new Map(results.map(r => [r.resultId, r]));
@@ -84,6 +92,21 @@ async function runRelink(concurrency?: number, opts: { linkingToSince?: number }
     }
     queue = keep;
   }
+  if (opts.mergedFix) {
+    const isMerged = (id: string) => merged.has(wpTermIdOf(id) ?? 0);
+    const keep: string[] = [];
+    let step = 0;
+    for (const rid of queue) {
+      if (++step % 200 === 0) await new Promise(resolve => setImmediate(resolve));
+      const r = byId.get(rid);
+      if (!r || isMerged(r.category.id)) continue;
+      const s = structuralLinks(r.category.id, { children: 8, siblings: 4 });
+      const targets = [...s.children, ...s.siblings, ...(s.parent ? [s.parent] : []), ...(r.content?.below ? planLinks(r.content.below, r.category.id, 5).map(l => l.target) : [])];
+      if (targets.some(t => isMerged(t.id))) keep.push(rid);
+    }
+    queue = keep;
+    await applyMerged(merged);
+  }
   await client.set(WORKERS, String(relinkWorkers(concurrency)));
   let target = relinkWorkers(concurrency);
   const poll = setInterval(() => void client.get(WORKERS).then(v => (target = relinkWorkers(Number(v) || undefined))).catch(() => undefined), 15_000);
@@ -102,9 +125,13 @@ async function runRelink(concurrency?: number, opts: { linkingToSince?: number }
       sending = sending.then(async () => {
         try {
           const r = await storeApiPost<{ saved?: number; unchanged?: number; errors?: unknown[] }>('/category-content', { items });
-          const errs = Array.isArray(r?.errors) ? r.errors.length : 0;
+          // a merged category is not an error: remember it, so it leaves the tree
+          const gone = mergedFromErrors(r?.errors);
+          if (gone.length) await rememberMerged(gone);
+          const errs = (Array.isArray(r?.errors) ? r.errors.length : 0) - gone.length;
+          state.missing += gone.length;
           const before = state.updated;
-          state.updated += items.length - errs;
+          state.updated += items.length - errs - gone.length;
           // every thousand pages the caches are cleared once, so visitors see the new links before the end
           if (Math.floor(state.updated / 1000) > Math.floor(before / 1000)) await storeApiPost('/category-content/flush', {}).catch(() => undefined);
           if (errs) {
