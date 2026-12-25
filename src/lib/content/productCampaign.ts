@@ -176,9 +176,9 @@ async function run() {
   if (flag.running) return;
   const client = await kv();
   if (!client) return;
-  if (!(await client.set(K.lock, '1', { NX: true, EX: 600 }))) return;
+  if (!(await client.set(K.lock, '1', { NX: true, EX: 90 }))) return;
   flag.running = true;
-  const renew = setInterval(() => void client.expire(K.lock, 600).catch(() => undefined), 120_000);
+  const renew = setInterval(() => void client.expire(K.lock, 90).catch(() => undefined), 30_000);
   let state = await readState();
   try {
     const worker = async (slot: number) => {

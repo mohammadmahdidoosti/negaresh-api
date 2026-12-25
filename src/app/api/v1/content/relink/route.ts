@@ -1,7 +1,8 @@
 /**
  * GET  /api/v1/content/relink — progress of the internal links refresh.
  * PATCH /api/v1/content/relink { concurrency: 1–16 } — change the workers of the running refresh, without a restart.
- * POST /api/v1/content/relink { confirm: true, concurrency?: 1–16 } — start it (rebuilds descriptions of published categories in the background).
+ * POST /api/v1/content/relink { confirm: true, concurrency?: 1–16, linkingToSince?: store term id } — start it
+ *   (linkingToSince: only the pages that now link to categories with that term id or newer, e.g. a batch just built) (rebuilds descriptions of published categories in the background).
  */
 import { requireApiKey } from '@/lib/api/auth';
 import { relinkStatus, setRelinkWorkers, startRelink } from '@/lib/content/relink';
@@ -18,9 +19,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
-  const body = (await request.json().catch(() => ({}))) as { confirm?: boolean; concurrency?: number };
+  const body = (await request.json().catch(() => ({}))) as { confirm?: boolean; concurrency?: number; linkingToSince?: number };
   if (body.confirm !== true) return Response.json({ ok: false, error: { code: 'confirm_required', message: 'confirm: true لازم است.' } }, { status: 400 });
-  const started = await startRelink(typeof body.concurrency === 'number' ? body.concurrency : undefined);
+  const started = await startRelink(typeof body.concurrency === 'number' ? body.concurrency : undefined, { linkingToSince: typeof body.linkingToSince === 'number' && body.linkingToSince > 0 ? Math.floor(body.linkingToSince) : undefined });
   return Response.json({ ok: true, started, ...(await relinkStatus()) });
 }
 

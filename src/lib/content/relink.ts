@@ -4,7 +4,8 @@
  */
 import { relinkCategory } from './publish';
 import { getResult, kv, listResults } from './store';
-import { getCategory } from './taxonomy';
+import { planLinks, structuralLinks } from './links';
+import { getCategory, wpTermIdOf } from './taxonomy';
 
 const STATE = 'relink:state';
 const LOCK = 'relink:lock';
@@ -30,13 +31,13 @@ export async function setRelinkWorkers(n: number): Promise<number> {
 }
 
 /** One run at a time across route bundles and instances (Redis lock, renewed while running). */
-export async function startRelink(concurrency?: number): Promise<boolean> {
+export async function startRelink(concurrency?: number, opts: { linkingToSince?: number } = {}): Promise<boolean> {
   if (flag.running) return false;
   const client = await kv();
-  if (!client || !(await client.set(LOCK, '1', { NX: true, EX: 600 }))) return false;
+  if (!client || !(await client.set(LOCK, '1', { NX: true, EX: 90 }))) return false;
   flag.running = true;
-  const renew = setInterval(() => void client.expire(LOCK, 600).catch(() => undefined), 120_000);
-  void runRelink(concurrency).finally(() => {
+  const renew = setInterval(() => void client.expire(LOCK, 90).catch(() => undefined), 30_000);
+  void runRelink(concurrency, opts).finally(() => {
     clearInterval(renew);
     flag.running = false;
     void client.del(LOCK).catch(() => undefined);
@@ -50,11 +51,13 @@ export function relinkWorkers(asked?: number, env = process.env.CONTENT_RELINK_C
   return Math.max(1, Math.min(16, Math.floor(n)));
 }
 
-async function runRelink(concurrency?: number) {
+async function runRelink(concurrency?: number, opts: { linkingToSince?: number } = {}) {
   const client = await kv();
   if (!client) return;
   const newest = new Map<string, { resultId: string; createdAt: string }>();
-  for (const r of await listResults()) {
+  const results = await listResults();
+  const byId = new Map(results.map(r => [r.resultId, r]));
+  for (const r of results) {
     // a text held back by QA was never published: the page keeps its last published text
     if (r.qa?.level === 'fail') continue;
     // a category without products is noindex (or merged away): its page is not worth a read and a write
@@ -62,7 +65,24 @@ async function runRelink(concurrency?: number) {
     const prev = newest.get(r.category.id);
     if (!prev || r.createdAt > prev.createdAt) newest.set(r.category.id, { resultId: r.resultId, createdAt: r.createdAt });
   }
-  const queue = [...newest.values()].map(v => v.resultId);
+  let queue = [...newest.values()].map(v => v.resultId);
+  // only the pages whose links now reach categories made since a store term id (new categories): their parent's
+  // subcategory block, their neighbours' sibling block and texts that name them — every other page is unchanged
+  if (opts.linkingToSince) {
+    const since = opts.linkingToSince;
+    const isNew = (id: string) => (wpTermIdOf(id) ?? 0) >= since;
+    const keep: string[] = [];
+    let step = 0;
+    for (const rid of queue) {
+      if (++step % 200 === 0) await new Promise(resolve => setImmediate(resolve));
+      const r = byId.get(rid);
+      if (!r || isNew(r.category.id)) continue;
+      const s = structuralLinks(r.category.id, { children: 8, siblings: 4 });
+      const targets = [...s.children, ...s.siblings, ...(s.parent ? [s.parent] : []), ...(r.content?.below ? planLinks(r.content.below, r.category.id, 5).map(l => l.target) : [])];
+      if (targets.some(t => isNew(t.id))) keep.push(rid);
+    }
+    queue = keep;
+  }
   await client.set(WORKERS, String(relinkWorkers(concurrency)));
   let target = relinkWorkers(concurrency);
   const poll = setInterval(() => void client.get(WORKERS).then(v => (target = relinkWorkers(Number(v) || undefined))).catch(() => undefined), 15_000);
