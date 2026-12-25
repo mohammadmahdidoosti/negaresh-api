@@ -167,3 +167,9 @@ test("product campaign items and category links", async () => {
   assert.deepEqual(cleanItems([5, { id: "7", keyword: "  آینه  بغل 206 " }, { id: 5 }, { id: -1 }, { id: 2.5 }, "x"]), [{ id: 5 }, { id: 7, keyword: "آینه بغل 206" }]);
   assert.deepEqual(categoryLinks([{ name: "آینه بغل", url: "https://caravansanat.com/product-category/a/" }, { name: "بی‌آدرس" }, { name: "بیرون", url: "https://x.com/" }]), [{ name: "آینه بغل", url: "https://caravansanat.com/product-category/a/" }]);
 });
+
+test("product text: invented links become plain text", async () => {
+  const { stripUnknownLinks } = await jiti.import("../src/lib/content/productCampaign.ts");
+  const md = "روغن [بهران](https://karavansanat.com/category/behran/) و [روغن موتور](https://caravansanat.com/product-category/oil/).";
+  assert.equal(stripUnknownLinks(md, [{ name: "روغن موتور", url: "https://caravansanat.com/product-category/oil/" }]), "روغن بهران و [روغن موتور](https://caravansanat.com/product-category/oil/).");
+});

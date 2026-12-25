@@ -6,7 +6,9 @@
  */
 import { createExecutionContext } from '@/lib/humanizer';
 import { usageSummary } from '@/lib/usage-ledger';
-import { draftProduct, getProduct, productItem, type LinkTarget } from './products';
+import { categoryUrl } from './links';
+import { checkProductDraft, draftProduct, getProduct, productItem, type LinkTarget, type ProductDraft } from './products';
+import { categoryByWpId } from './taxonomy';
 import { kv } from './store';
 import { storeApiPost } from './storeApi';
 
@@ -48,15 +50,28 @@ export function cleanItems(input: unknown): ProductCampaignItem[] {
   return out;
 }
 
-/** The product's own categories as the links its text may use (store addresses only). Pure. */
-export function categoryLinks(categories: Array<{ name: string; url?: string }> | undefined): LinkTarget[] {
-  return (categories ?? [])
-    .filter(c => c.name && typeof c.url === 'string' && /^https:\/\/caravansanat\.com\//.test(c.url))
-    .slice(0, 4)
-    .map(c => ({ name: c.name, url: c.url! }));
+/** The product's own categories as the links its text may use (store addresses; by term id when the API gives no address). */
+export function categoryLinks(categories: Array<{ id?: number; name: string; url?: string }> | undefined): LinkTarget[] {
+  const out: LinkTarget[] = [];
+  for (const c of categories ?? []) {
+    let url = typeof c.url === 'string' && /^https:\/\/caravansanat\.com\//.test(c.url) ? c.url : '';
+    if (!url && c.id) {
+      const cat = categoryByWpId(Number(c.id));
+      if (cat) url = categoryUrl(cat);
+    }
+    if (c.name && url && !out.some(l => l.url === url)) out.push({ name: c.name, url });
+    if (out.length >= 4) break;
+  }
+  return out;
 }
 
-// counters live in a hash (hIncrBy), so workers never overwrite each other's counts
+/** Links to addresses the text was not given become plain text (the model sometimes invents category addresses). Pure. */
+export function stripUnknownLinks(md: string, links: LinkTarget[]): string {
+  const canon = (u: string) => { try { return decodeURI(u).replace(/\/?$/, '/'); } catch { return u; } };
+  const allowed = new Set(links.map(l => canon(l.url)));
+  return md.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (m, text: string, url: string) => (allowed.has(canon(url)) ? m : text));
+}
+
 async function readState(): Promise<ProductCampaignState | null> {
   const client = await kv();
   const raw = client ? await client.get(K.state) : null;
@@ -159,7 +174,15 @@ async function run() {
         try {
           const p = await getProduct(item.id);
           entry.name = p.name;
-          const { draft, issues } = await draftProduct(p, categoryLinks(p.categories), { keyword: item.keyword, ctx });
+          const links = categoryLinks(p.categories);
+          let { draft, issues } = await draftProduct(p, links, { keyword: item.keyword, ctx });
+          // invented addresses: keep the text, drop the links
+          if (issues.some(i => i.startsWith('لینک ناشناخته'))) {
+            draft = { ...draft, bodyMd: stripUnknownLinks(draft.bodyMd, links) } as ProductDraft;
+            issues = checkProductDraft(draft, links);
+          }
+          // a banned word («بهترین»، «گارانتی»…): one fresh draft
+          if (issues.some(i => i.startsWith('کلمهٔ ممنوع'))) ({ draft, issues } = await draftProduct(p, links, { keyword: item.keyword, ctx }));
           if (issues.length) {
             outcome = 'held';
             entry.issues = issues.slice(0, 4);
