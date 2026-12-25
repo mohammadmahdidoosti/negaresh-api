@@ -161,3 +161,9 @@ test("sibling links: neighbours on both sides, wrapping, every sibling linked", 
   const inbound = {}; for (const c of L) for (const t of neighbours(L, c.id, 4)) inbound[t.id] = (inbound[t.id] ?? 0) + 1;
   assert.ok(L.every(c => inbound[c.id] === 4));
 });
+
+test("product campaign items and category links", async () => {
+  const { cleanItems, categoryLinks } = await jiti.import("../src/lib/content/productCampaign.ts");
+  assert.deepEqual(cleanItems([5, { id: "7", keyword: "  آینه  بغل 206 " }, { id: 5 }, { id: -1 }, { id: 2.5 }, "x"]), [{ id: 5 }, { id: 7, keyword: "آینه بغل 206" }]);
+  assert.deepEqual(categoryLinks([{ name: "آینه بغل", url: "https://caravansanat.com/product-category/a/" }, { name: "بی‌آدرس" }, { name: "بیرون", url: "https://x.com/" }]), [{ name: "آینه بغل", url: "https://caravansanat.com/product-category/a/" }]);
+});

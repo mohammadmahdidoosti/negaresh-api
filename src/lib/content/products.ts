@@ -43,7 +43,7 @@ export function attributesText(p: ProductData): string {
   return Object.entries(a).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join('، ') : v}`).join('\n');
 }
 
-export function productMessages(p: ProductData, links: LinkTarget[]): Array<{ role: 'system' | 'user'; content: string }> {
+export function productMessages(p: ProductData, links: LinkTarget[], keyword?: string): Array<{ role: 'system' | 'user'; content: string }> {
   const cats = (p.categories ?? []).map(c => c.name).join('، ');
   const system = `تو کارشناس محتوای فروشگاه تجهیزات صنعتی «کاروان صنعت» هستی و توضیح صفحهٔ کالا را به فارسی روان و دقیق می‌نویسی.
 قواعد:
@@ -70,7 +70,7 @@ export function productMessages(p: ProductData, links: LinkTarget[]): Array<{ ro
 ویژگی‌ها:
 ${attributesText(p) || '(ویژگی ثبت نشده است)'}
 لینک‌های مجاز:
-${links.map(l => `- ${l.name}: ${l.url}`).join('\n') || '(هیچ)'}`;
+${links.map(l => `- ${l.name}: ${l.url}`).join('\n') || '(هیچ)'}${keyword ? `\nعبارتی که مردم برای این کالا جستجو می‌کنند: «${keyword}». عنوان سئو با همین عبارت یا شکل طبیعی آن شروع شود و عبارت در جملهٔ اول متن و در تیتر «معرفی» هم بیاید؛ اگر با داده‌های کالا نمی‌خواند، فقط یک بار در متن بیاور.` : ''}`;
   return [{ role: 'system', content: system }, { role: 'user', content: user }];
 }
 
@@ -121,17 +121,18 @@ export async function getProduct(id: number): Promise<ProductData> {
   return { ...p, id };
 }
 
-export async function draftProduct(p: ProductData, links: LinkTarget[]): Promise<{ draft: ProductDraft; issues: string[] }> {
-  const gen = async () => parseProductDraft(await generateText(productMessages(p, links), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 4000, temperature: 0.3, stage: 'content-draft', useFallback: false }, createExecutionContext()));
+export async function draftProduct(p: ProductData, links: LinkTarget[], opts: { keyword?: string; ctx?: ReturnType<typeof createExecutionContext> } = {}): Promise<{ draft: ProductDraft; issues: string[] }> {
+  const ctx = () => opts.ctx ?? createExecutionContext();
+  const gen = async () => parseProductDraft(await generateText(productMessages(p, links, opts.keyword), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 4000, temperature: 0.3, stage: 'content-draft', useFallback: false }, ctx()));
   // some responses drop every ZWNJ («قطعهای»): regenerate once rather than guess the joins
   let draft = await gen();
   if (!zwnjHealthy(draft.bodyMd) || !zwnjHealthy(draft.shortDescription, 25)) draft = await gen();
   // the model sometimes writes only the body; ask once more for the four short fields, from the body it wrote
   if (draft.bodyMd && (!draft.seoTitle || !draft.seoDescription || !draft.shortDescription)) {
-    const head = await generateText(headerMessages(p, draft.bodyMd), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 800, temperature: 0.2, stage: 'content-draft', useFallback: false }, createExecutionContext());
+    const head = await generateText(headerMessages(p, draft.bodyMd), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 800, temperature: 0.2, stage: 'content-draft', useFallback: false }, ctx());
     let h = parseProductDraft(`${head}\nمتن کامل:\n`);
     if (!zwnjHealthy(h.shortDescription, 25)) {
-      const again = await generateText(headerMessages(p, draft.bodyMd), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 800, temperature: 0.2, stage: 'content-draft', useFallback: false }, createExecutionContext());
+      const again = await generateText(headerMessages(p, draft.bodyMd), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 800, temperature: 0.2, stage: 'content-draft', useFallback: false }, ctx());
       h = parseProductDraft(`${again}\nمتن کامل:\n`);
     }
     draft.seoTitle ||= h.seoTitle;
