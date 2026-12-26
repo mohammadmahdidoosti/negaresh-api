@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { PipelineError, type StepEvent } from '@/lib/api/runner';
-import { createExecutionContext, generateText, HumanizerError, rewriteText } from '@/lib/humanizer';
+import { createExecutionContext, currentModel, generateText, HumanizerError, rewriteText } from '@/lib/humanizer';
 import { lintText } from '@/lib/linter';
 import { countWords, transformUnprotected } from '@/lib/text';
 import { CONTENT_TYPES, QUALITY_LEVELS, VOICES, type ContentType, type QualityLevel, type Voice } from '@/lib/types';
@@ -145,12 +145,12 @@ const env = (name: string, fallback: string) => process.env[name]?.trim() || fal
  * catalog it added little (CONTENT_HUMANIZE=on turns it back on for requests that do not say).
  */
 export const defaultHumanize = () => process.env.CONTENT_HUMANIZE === 'on';
-export const DEFAULT_BRIEF_MODEL = () => env('CONTENT_BRIEF_MODEL', 'anthropic/claude-haiku-5.5');
-export const DEFAULT_DRAFT_MODEL = () => env('CONTENT_DRAFT_MODEL', 'anthropic/claude-sonnet-5.5');
+export const DEFAULT_BRIEF_MODEL = () => currentModel(env('CONTENT_BRIEF_MODEL', 'anthropic/claude-haiku-5.5'));
+export const DEFAULT_DRAFT_MODEL = () => currentModel(env('CONTENT_DRAFT_MODEL', 'anthropic/claude-sonnet-5.5'));
 /** Always allowed besides the env list: newer models under test (2026-12). */
-const EXTRA_DRAFT_MODELS = ['deepseek/deepseek-v4.1-flash-1214', 'deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4-flash-0731'];
+const EXTRA_DRAFT_MODELS = ['deepseek/deepseek-v4.1-flash-1214'];
 export const DRAFT_MODELS = () =>
-  [...new Set([DEFAULT_DRAFT_MODEL(), ...EXTRA_DRAFT_MODELS, ...env('CONTENT_DRAFT_MODELS', 'anthropic/claude-sonnet-5.5,deepseek/deepseek-v4-flash-0731,google/gemini-4-argon,openai/gpt-6.1-sol').split(',').map(s => s.trim()).filter(Boolean)])];
+  [...new Set([DEFAULT_DRAFT_MODEL(), ...EXTRA_DRAFT_MODELS, ...env('CONTENT_DRAFT_MODELS', 'anthropic/claude-sonnet-5.5,deepseek/deepseek-v4.1-flash-1214,google/gemini-4-argon,openai/gpt-6.1-sol').split(',').map(s => currentModel(s.trim())).filter(Boolean)])];
 const caps = () => ({
   maxInputPrice: Number(env('CONTENT_MAX_INPUT_PRICE', '5')),
   maxOutputPrice: Number(env('CONTENT_MAX_OUTPUT_PRICE', '25')),

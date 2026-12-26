@@ -850,8 +850,8 @@ test("default OpenRouter role mix resolves writer critic refiner and fallback", 
       {
         writerModel: "google/gemini-3.8-flash",
         criticModel: "openai/gpt-5.6-luna",
-        refinerModel: "deepseek/deepseek-v4-flash-0731",
-        fallbackModel: "deepseek/deepseek-v4-flash-0731",
+        refinerModel: "deepseek/deepseek-v4.1-flash-1214",
+        fallbackModel: "deepseek/deepseek-v4.1-flash-1214",
       },
     );
   } finally {

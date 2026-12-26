@@ -44,7 +44,7 @@ export function cleanSvg(raw: string): string | null {
   return svg.includes('xmlns=') ? svg.trim() : svg.trim().replace(/^<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
 }
 
-export const DEFAULT_ICON_MODEL = () => process.env.CONTENT_ICON_MODEL || 'deepseek/deepseek-v4-flash-0731';
+export const DEFAULT_ICON_MODEL = () => process.env.CONTENT_ICON_MODEL || 'deepseek/deepseek-v4.1-flash-1214';
 
 export async function drawIcon(name: string, opts: { hint?: string; model?: string; signal?: AbortSignal } = {}): Promise<{ svg: string | null; raw: string; model: string }> {
   const model = opts.model || DEFAULT_ICON_MODEL();

@@ -270,3 +270,10 @@ test("batch product read answer: products by id, refused ones null", async () =>
   assert.equal(m.get(9), null);
   assert.equal(m.size, 3);
 });
+
+test("older DeepSeek ids run on the current one", async () => {
+  const { currentModel } = await jiti.import("../src/lib/humanizer.ts");
+  for (const m of ["deepseek/deepseek-v4-flash-0731", "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-flash"]) assert.equal(currentModel(m), "deepseek/deepseek-v4.1-flash-1214");
+  assert.equal(currentModel("deepseek/deepseek-v4.1-flash-1214"), "deepseek/deepseek-v4.1-flash-1214");
+  assert.equal(currentModel("anthropic/claude-sonnet-5.5"), "anthropic/claude-sonnet-5.5");
+});

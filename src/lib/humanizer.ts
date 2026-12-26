@@ -77,8 +77,8 @@ const MAX_RETRY_AFTER_MS = 30_000;
 
 const DEFAULT_WRITER_MODEL = "google/gemini-3.8-flash";
 const DEFAULT_CRITIC_MODEL = "openai/gpt-5.6-luna";
-const DEFAULT_REFINER_MODEL = "deepseek/deepseek-v4-flash-0731";
-const DEFAULT_FALLBACK_MODEL = "deepseek/deepseek-v4-flash-0731";
+const DEFAULT_REFINER_MODEL = "deepseek/deepseek-v4.1-flash-1214";
+const DEFAULT_FALLBACK_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 
 export interface LlmConfig {
   apiKey: string;
@@ -321,6 +321,13 @@ export async function readSseStream(body: ReadableStream<Uint8Array>, onMetadata
   }
 }
 
+/** The DeepSeek model every job uses (2026-12-26: older DeepSeek ids are no longer used anywhere). */
+export const CURRENT_DEEPSEEK = 'deepseek/deepseek-v4.1-flash-1214';
+/** Any older DeepSeek V4 / V4.1 Flash id (from env, a saved campaign or a request) becomes the current one. Pure. */
+export function currentModel(model: string): string {
+  return /^deepseek\/deepseek-v4(\.1)?-flash(-\d{4})?$/.test(model) ? CURRENT_DEEPSEEK : model;
+}
+
 /** One streaming attempt. The caller owns its deadline and cancellation signal. */
 async function callLlmOnce(
   messages: Array<{ role: "system" | "user"; content: string }>,
@@ -330,6 +337,7 @@ async function callLlmOnce(
   context: ExecutionContext,
   attempt: number,
 ): Promise<string> {
+  model = currentModel(model);
   const url = `${config.baseUrl.replace(/\/$/, "")}/chat/completions`;
   const startedAt = Date.now();
   context.signal?.throwIfAborted();
