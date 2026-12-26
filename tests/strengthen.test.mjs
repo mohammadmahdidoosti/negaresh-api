@@ -233,5 +233,8 @@ test("product campaign waits what the store's 429 asks", async () => {
 test("product campaign batch answers: refused ids", async () => {
   const { refusedIds } = await jiti.import("../src/lib/content/productCampaign.ts");
   assert.deepEqual([...refusedIds({ saved: 3, errors: [{ id: 5, error: "not_found" }, { id: "7" }, {}] })], [5, 7]);
+  const ans = { preview: false, items: [{ id: 1, ok: true, saved: true }, { id: 2, ok: false, error: "x" }, { id: 3, ok: true, saved: false }] };
+  assert.deepEqual([...refusedIds(ans)].sort(), [2, 3]);
+  assert.deepEqual([...refusedIds(ans, true)], [2]);
   assert.equal(refusedIds(null).size, 0);
 });

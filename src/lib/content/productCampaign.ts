@@ -294,10 +294,23 @@ function saveBatched(preview: boolean, item: { id: number }): Promise<void> {
   });
 }
 
-/** Ids the store refused in a batch answer ({ errors: [{ id, ... }] }). Pure. */
-export function refusedIds(answer: unknown): Set<number> {
-  const errors = (answer as { errors?: unknown })?.errors;
-  return new Set((Array.isArray(errors) ? errors : []).map(e => Number((e as { id?: unknown })?.id)).filter(n => Number.isInteger(n) && n > 0));
+/** Ids the store did not save in a batch answer: items with ok/saved false ({ items: [{ id, ok, saved }] }) or listed in errors. Pure. */
+export function refusedIds(answer: unknown, preview = false): Set<number> {
+  const a = answer as { items?: unknown; errors?: unknown } | null;
+  const out = new Set<number>();
+  for (const it of Array.isArray(a?.items) ? a.items : []) {
+    const x = it as { id?: unknown; ok?: unknown; saved?: unknown };
+    if (x?.ok === false || (!preview && x?.saved === false)) out.add(Number(x.id));
+  }
+  for (const e of Array.isArray(a?.errors) ? a.errors : []) out.add(Number((e as { id?: unknown })?.id));
+  return new Set([...out].filter(n => Number.isInteger(n) && n > 0));
+}
+
+/** The store's own words about one product of a batch answer (for the log). Pure. */
+function storeNote(answer: unknown, id: number): string {
+  const a = answer as { items?: unknown[]; errors?: unknown[] } | null;
+  const hit = [...(a?.items ?? []), ...(a?.errors ?? [])].find(x => Number((x as { id?: unknown })?.id) === id);
+  return JSON.stringify(hit ?? {}).slice(0, 150);
 }
 
 async function flushBatch(): Promise<void> {
@@ -315,9 +328,9 @@ async function flushBatch(): Promise<void> {
         const answer = await postWithRetry({ preview, items: take.map(t => t.item) });
         // the store's last batch answer, for the status (how it reports saved and refused products)
         void kv().then(c => c?.set('pcamp:lastBatch', JSON.stringify({ at: new Date().toISOString(), sent: take.length, answer }).slice(0, 1500))).catch(() => undefined);
-        const refused = refusedIds(answer);
+        const refused = refusedIds(answer, preview);
         for (const t of take) {
-          if (refused.has(t.item.id)) t.reject(new Error(`فروشگاه این کالا را نپذیرفت: ${JSON.stringify((answer as { errors?: unknown[] }).errors?.find(e => Number((e as { id?: unknown }).id) === t.item.id)).slice(0, 150)}`));
+          if (refused.has(t.item.id)) t.reject(new Error(`فروشگاه این کالا را ذخیره نکرد: ${storeNote(answer, t.item.id)}`));
           else t.resolve();
         }
       } catch (error) {
