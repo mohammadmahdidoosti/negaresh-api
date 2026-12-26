@@ -133,7 +133,8 @@ export async function productCampaignStatus() {
   if (state?.status === 'running' && !flag.running && client && !(await client.get(K.lock))) void run();
   const log = client ? (await client.lRange(K.log, 0, 49)).map(l => JSON.parse(l)) : [];
   const queued = client ? await client.lLen(K.queue) : 0;
-  return { running: flag.running, queued, state, log };
+  const lastBatch = client ? await client.get('pcamp:lastBatch') : null;
+  return { running: flag.running, queued, state, log, lastBatch };
 }
 
 export async function startProductCampaign(opts: { items: ProductCampaignItem[]; label?: string; save?: boolean; concurrency?: number; maxUsd?: number }) {
@@ -149,7 +150,7 @@ export async function startProductCampaign(opts: { items: ProductCampaignItem[];
     label: (opts.label ?? 'کمپین محصول').slice(0, 120),
     status: 'running',
     save: opts.save !== false,
-    concurrency: Math.max(1, Math.min(8, Math.floor(opts.concurrency ?? 4))),
+    concurrency: Math.max(1, Math.min(16, Math.floor(opts.concurrency ?? 4))),
     maxUsd: Math.max(0.01, Math.min(50, opts.maxUsd ?? 5)),
     total: opts.items.length,
     done: 0,
@@ -169,7 +170,7 @@ export async function controlProductCampaign(action: 'pause' | 'resume' | 'cance
   const s = await readState();
   if (!s) throw new Error('کمپین محصولی وجود ندارد.');
   if (typeof patch.maxUsd === 'number') s.maxUsd = Math.max(0.01, Math.min(50, patch.maxUsd));
-  if (typeof patch.concurrency === 'number') s.concurrency = Math.max(1, Math.min(8, Math.floor(patch.concurrency)));
+  if (typeof patch.concurrency === 'number') s.concurrency = Math.max(1, Math.min(16, Math.floor(patch.concurrency)));
   if (action === 'pause' && s.status === 'running') s.status = 'paused';
   if (action === 'resume' && s.status === 'paused') s.status = 'running';
   if (action === 'cancel' && (s.status === 'running' || s.status === 'paused')) s.status = 'cancelled';
@@ -227,7 +228,7 @@ async function run() {
             outcome = 'held';
             entry.issues = issues.slice(0, 4);
           } else {
-            await postWithRetry({ preview: !state.save, items: [productItem(item.id, draft)] });
+            await saveBatched(!state.save, productItem(item.id, draft));
             outcome = 'saved';
             entry.seoTitle = draft.seoTitle;
           }
@@ -244,7 +245,7 @@ async function run() {
         await client.lTrim(K.log, 0, 499);
       }
     };
-    await Promise.all(Array.from({ length: 8 }, (_, i) => worker(i)));
+    await Promise.all(Array.from({ length: 16 }, (_, i) => worker(i)));
     const s = await readState();
     if (s && s.status === 'running' && (await client.lLen(K.queue)) === 0) {
       s.status = 'done';
@@ -265,15 +266,65 @@ export function retryAfterMs(message: string): number {
 }
 
 /** A 429 means the store refused the request without writing, so it is safe to send again (up to 4 tries). */
-async function postWithRetry(body: unknown): Promise<void> {
+async function postWithRetry(body: unknown): Promise<unknown> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await storeApiPost('/product-content', body);
-      return;
+      return await storeApiPost('/product-content', body);
     } catch (error) {
       const status = (error as { status?: number }).status;
       if (status !== 429 || attempt >= 4) throw error;
       await new Promise(resolve => setTimeout(resolve, retryAfterMs(error instanceof Error ? error.message : '')));
     }
+  }
+}
+
+/**
+ * The store limits requests, not products: saves are gathered and sent up to 20 per request, one request at a time
+ * (a batch goes when 20 are waiting or 3 seconds after the last arrival). Each caller learns its own product's result.
+ */
+type Pending = { preview: boolean; item: { id: number }; resolve: () => void; reject: (e: unknown) => void };
+const batcher = (globalThis as { __pcampBatch?: { queue: Pending[]; timer?: ReturnType<typeof setTimeout>; sending: boolean } }).__pcampBatch ??= { queue: [], sending: false };
+
+function saveBatched(preview: boolean, item: { id: number }): Promise<void> {
+  return new Promise((resolve, reject) => {
+    batcher.queue.push({ preview, item, resolve, reject });
+    if (batcher.timer) clearTimeout(batcher.timer);
+    if (batcher.queue.length >= 20) void flushBatch();
+    else batcher.timer = setTimeout(() => void flushBatch(), 3000);
+  });
+}
+
+/** Ids the store refused in a batch answer ({ errors: [{ id, ... }] }). Pure. */
+export function refusedIds(answer: unknown): Set<number> {
+  const errors = (answer as { errors?: unknown })?.errors;
+  return new Set((Array.isArray(errors) ? errors : []).map(e => Number((e as { id?: unknown })?.id)).filter(n => Number.isInteger(n) && n > 0));
+}
+
+async function flushBatch(): Promise<void> {
+  if (batcher.sending) return;
+  batcher.sending = true;
+  try {
+    while (batcher.queue.length) {
+      const preview = batcher.queue[0].preview;
+      const take: Pending[] = [];
+      for (let i = 0; i < batcher.queue.length && take.length < 20; ) {
+        if (batcher.queue[i].preview === preview) take.push(...batcher.queue.splice(i, 1));
+        else i++;
+      }
+      try {
+        const answer = await postWithRetry({ preview, items: take.map(t => t.item) });
+        // the store's last batch answer, for the status (how it reports saved and refused products)
+        void kv().then(c => c?.set('pcamp:lastBatch', JSON.stringify({ at: new Date().toISOString(), sent: take.length, answer }).slice(0, 1500))).catch(() => undefined);
+        const refused = refusedIds(answer);
+        for (const t of take) {
+          if (refused.has(t.item.id)) t.reject(new Error(`فروشگاه این کالا را نپذیرفت: ${JSON.stringify((answer as { errors?: unknown[] }).errors?.find(e => Number((e as { id?: unknown }).id) === t.item.id)).slice(0, 150)}`));
+          else t.resolve();
+        }
+      } catch (error) {
+        for (const t of take) t.reject(error);
+      }
+    }
+  } finally {
+    batcher.sending = false;
   }
 }

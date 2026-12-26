@@ -229,3 +229,9 @@ test("product campaign waits what the store's 429 asks", async () => {
   assert.equal(retryAfterMs("429"), 25500);
   assert.equal(retryAfterMs('"retry_after":500'), 90500);
 });
+
+test("product campaign batch answers: refused ids", async () => {
+  const { refusedIds } = await jiti.import("../src/lib/content/productCampaign.ts");
+  assert.deepEqual([...refusedIds({ saved: 3, errors: [{ id: 5, error: "not_found" }, { id: "7" }, {}] })], [5, 7]);
+  assert.equal(refusedIds(null).size, 0);
+});
