@@ -1,7 +1,7 @@
 /**
  * Product campaign (product descriptions for many products, in the background):
  *   GET   /api/v1/products/campaign — state, counters, queue length, last 50 log entries
- *   POST  /api/v1/products/campaign { items: [{ id, keyword?, phrases? }] (≤ 20,000) | bundle: 'd' (a shipped list in data/product-campaign-<bundle>.json.gz), label?, save? (default true), concurrency? (1–16, default 4), maxUsd? (default 5), skipSavedSince? (ISO: skip products saved since then), notBefore? (ISO: start then) }
+ *   POST  /api/v1/products/campaign { items: [{ id, keyword?, phrases? }] (≤ 20,000) | bundle: 'd' (a shipped list in data/product-campaign-<bundle>.json.gz), label?, save? (default true), concurrency? (1–64, default 4), maxUsd? (default 5), skipSavedSince? (ISO: skip products saved since then), notBefore? (ISO: start then) }
  *   PATCH /api/v1/products/campaign { action: 'pause' | 'resume' | 'cancel', maxUsd?, concurrency? }
  * Only the SEO title and description, short and full description and image alt are written; the product's name stays.
  */

@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { kv } from './store';
 import { storeApiGet, storeApiPost } from './storeApi';
-import { markMerged, restoreMerged } from './taxonomy';
+import { hideTwinIds, markMerged, restoreMerged } from './taxonomy';
 export { restoreMerged };
 import { resetLinkDictionary } from './links';
 
@@ -64,7 +64,7 @@ export async function probeMerged(ids: number[]): Promise<number[]> {
 export async function applyMerged(extra: Iterable<number> = []): Promise<number> {
   const all = await knownMerged();
   for (const id of extra) all.add(id);
-  const n = markMerged(all);
+  const n = markMerged(all) + hideTwinIds();
   resetLinkDictionary();
   return n;
 }

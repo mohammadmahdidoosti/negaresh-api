@@ -284,6 +284,23 @@ export function markMerged(wpIds: Set<number>): number {
   return n;
 }
 
+/** An old-style id whose store term also has its own «w<term>» entry is the same category twice: the old one goes out. */
+export function hideTwinIds(): number {
+  const s = load();
+  let n = 0;
+  for (const cat of s.byId.values()) {
+    if (cat.id.startsWith('w') || cat.products <= 0) continue;
+    const wp = wpTermIdOf(cat.id);
+    const twin = wp ? s.byId.get(`w${wp}`) : undefined;
+    if (twin && twin.products > 0) {
+      mergedCounts.set(cat.id, cat.products);
+      cat.products = 0;
+      n++;
+    }
+  }
+  return n;
+}
+
 /** Give marked categories their counts back (to see which pages still link to them before marking again). */
 export function restoreMerged(): number {
   const s = load();

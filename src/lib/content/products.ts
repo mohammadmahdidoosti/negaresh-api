@@ -115,6 +115,54 @@ export function checkProductDraft(d: ProductDraft, links: LinkTarget[]): string[
   return issues;
 }
 
+/** Items of a batch read answer ({ items: [product | { id, error }] }) by id; refused ids map to null. Pure. */
+export function productsFrom(answer: unknown): Map<number, ProductData | null> {
+  const out = new Map<number, ProductData | null>();
+  for (const it of ((answer as { items?: unknown[] })?.items ?? []) as Array<Record<string, unknown>>) {
+    const id = Number(it?.id);
+    if (!Number.isInteger(id) || id <= 0) continue;
+    out.set(id, it.error ? null : ({ ...(it as object), id } as ProductData));
+  }
+  return out;
+}
+
+/**
+ * Reads are gathered: up to 20 ids per request (product-content?ids=, one unit of the store's 60-a-minute limit
+ * however many ids it carries), sent 300 ms after the first waiting id or as soon as 20 are waiting.
+ */
+type Waiting = { id: number; resolve: (p: ProductData) => void; reject: (e: unknown) => void };
+const reads = (globalThis as { __productReads?: { queue: Waiting[]; timer?: ReturnType<typeof setTimeout> } }).__productReads ??= { queue: [] };
+
+function flushReads(): void {
+  if (reads.timer) clearTimeout(reads.timer);
+  reads.timer = undefined;
+  while (reads.queue.length) {
+    const take = reads.queue.splice(0, 20);
+    const ids = [...new Set(take.map(t => t.id))];
+    storeApiGet<unknown>(`/product-content?ids=${ids.join(',')}`, { timeoutMs: 30_000 })
+      .then(answer => {
+        const got = productsFrom(answer);
+        for (const t of take) {
+          const p = got.get(t.id);
+          if (p) t.resolve(p);
+          else t.reject(new Error(`کالای ${t.id} در فروشگاه پیدا نشد.`));
+        }
+      })
+      .catch(error => {
+        for (const t of take) t.reject(error);
+      });
+  }
+}
+
+/** One product, read together with others that are asked for at about the same time. */
+export function getProductBatched(id: number): Promise<ProductData> {
+  return new Promise((resolve, reject) => {
+    reads.queue.push({ id, resolve, reject });
+    if (reads.queue.length >= 20) flushReads();
+    else if (!reads.timer) reads.timer = setTimeout(flushReads, 300);
+  });
+}
+
 export async function getProduct(id: number): Promise<ProductData> {
   const r = await storeApiGet<ProductData | { item?: ProductData; product?: ProductData }>(`/product-content?id=${id}`);
   const p = (r as { item?: ProductData }).item ?? (r as { product?: ProductData }).product ?? (r as ProductData);

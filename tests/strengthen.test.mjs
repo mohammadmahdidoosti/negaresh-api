@@ -261,3 +261,12 @@ test("the store's merge list: ids; mark and restore", async () => {
   restoreMerged();
   assert.equal(getCategory(c.id).products, before);
 });
+
+test("batch product read answer: products by id, refused ones null", async () => {
+  const { productsFrom } = await jiti.import("../src/lib/content/products.ts");
+  const m = productsFrom({ items: [{ id: 5, name: "a" }, { id: "7", name: "b" }, { id: 9, error: "not_found" }, {}], count: 3 });
+  assert.equal(m.get(5).name, "a");
+  assert.equal(m.get(7).id, 7);
+  assert.equal(m.get(9), null);
+  assert.equal(m.size, 3);
+});
