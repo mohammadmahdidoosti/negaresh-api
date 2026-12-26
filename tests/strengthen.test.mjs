@@ -213,3 +213,12 @@ test("foster links show in the donor's related block, without repeats", async ()
   assert.ok(!after.includes(parent.id));
   assert.ok(getCategory(far.id));
 });
+
+test("product campaign items keep other search phrases (deduped, max 8, not the keyword)", async () => {
+  const { cleanItems } = await jiti.import("../src/lib/content/productCampaign.ts");
+  const ph = ["روتر سیسکو 2811", " قیمت  روتر سیسکو 2811 ", "قیمت روتر سیسکو 2811", 5, "a", "b", "c", "d", "e", "f", "g"];
+  assert.deepEqual(cleanItems([{ id: 9, keyword: "روتر سیسکو 2811", phrases: ph }]), [{ id: 9, keyword: "روتر سیسکو 2811", phrases: ["قیمت روتر سیسکو 2811", "a", "b", "c", "d", "e", "f", "g"] }]);
+  const { productMessages } = await jiti.import("../src/lib/content/products.ts");
+  const m = productMessages({ id: 9, name: "روتر", categories: [] }, [], "روتر سیسکو 2811", ["قیمت روتر سیسکو 2811"]);
+  assert.ok(m[1].content.includes("«قیمت روتر سیسکو 2811»"));
+});

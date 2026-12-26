@@ -43,7 +43,7 @@ export function attributesText(p: ProductData): string {
   return Object.entries(a).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join('، ') : v}`).join('\n');
 }
 
-export function productMessages(p: ProductData, links: LinkTarget[], keyword?: string): Array<{ role: 'system' | 'user'; content: string }> {
+export function productMessages(p: ProductData, links: LinkTarget[], keyword?: string, phrases: string[] = []): Array<{ role: 'system' | 'user'; content: string }> {
   const cats = (p.categories ?? []).map(c => c.name).join('، ');
   const system = `تو کارشناس محتوای فروشگاه تجهیزات صنعتی «کاروان صنعت» هستی و توضیح صفحهٔ کالا را به فارسی روان و دقیق می‌نویسی.
 قواعد:
@@ -70,7 +70,7 @@ export function productMessages(p: ProductData, links: LinkTarget[], keyword?: s
 ویژگی‌ها:
 ${attributesText(p) || '(ویژگی ثبت نشده است)'}
 لینک‌های مجاز:
-${links.map(l => `- ${l.name}: ${l.url}`).join('\n') || '(هیچ)'}${keyword ? `\nعبارتی که مردم برای این کالا جستجو می‌کنند: «${keyword}». عنوان سئو با همین عبارت یا شکل طبیعی آن شروع شود و عبارت در جملهٔ اول متن و در تیتر «معرفی» هم بیاید؛ اگر با داده‌های کالا نمی‌خواند، فقط یک بار در متن بیاور.` : ''}`;
+${links.map(l => `- ${l.name}: ${l.url}`).join('\n') || '(هیچ)'}${keyword ? `\nعبارتی که مردم برای این کالا جستجو می‌کنند: «${keyword}». عنوان سئو با همین عبارت یا شکل طبیعی آن شروع شود و عبارت در جملهٔ اول متن و در تیتر «معرفی» هم بیاید؛ اگر با داده‌های کالا نمی‌خواند، فقط یک بار در متن بیاور.` : ''}${phrases.length ? `\nجستجوهای دیگر مردم برای همین کالا: ${phrases.map(v => `«${v}»`).join('، ')}. هر کدام که با داده‌های کالا می‌خواند و طبیعی می‌نشیند، یک بار در متن بیاور (نه در عنوان)؛ بقیه را کنار بگذار و هیچ عبارتی را تکرار نکن.` : ''}`;
   return [{ role: 'system', content: system }, { role: 'user', content: user }];
 }
 
@@ -121,9 +121,9 @@ export async function getProduct(id: number): Promise<ProductData> {
   return { ...p, id };
 }
 
-export async function draftProduct(p: ProductData, links: LinkTarget[], opts: { keyword?: string; ctx?: ReturnType<typeof createExecutionContext> } = {}): Promise<{ draft: ProductDraft; issues: string[] }> {
+export async function draftProduct(p: ProductData, links: LinkTarget[], opts: { keyword?: string; phrases?: string[]; ctx?: ReturnType<typeof createExecutionContext> } = {}): Promise<{ draft: ProductDraft; issues: string[] }> {
   const ctx = () => opts.ctx ?? createExecutionContext();
-  const gen = async () => parseProductDraft(await generateText(productMessages(p, links, opts.keyword), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 4000, temperature: 0.3, stage: 'content-draft', useFallback: false }, ctx()));
+  const gen = async () => parseProductDraft(await generateText(productMessages(p, links, opts.keyword, opts.phrases), { model: DEFAULT_DRAFT_MODEL(), maxTokens: 4000, temperature: 0.3, stage: 'content-draft', useFallback: false }, ctx()));
   // some responses drop every ZWNJ («قطعهای»): regenerate once rather than guess the joins
   let draft = await gen();
   if (!zwnjHealthy(draft.bodyMd) || !zwnjHealthy(draft.shortDescription, 25)) draft = await gen();

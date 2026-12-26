@@ -14,7 +14,7 @@ import { storeApiPost } from './storeApi';
 
 const K = { state: 'pcamp:state', stats: 'pcamp:stats', queue: 'pcamp:queue', log: 'pcamp:log', lock: 'pcamp:lock' };
 
-export interface ProductCampaignItem { id: number; keyword?: string }
+export interface ProductCampaignItem { id: number; keyword?: string; phrases?: string[] }
 export interface ProductCampaignState {
   id: string;
   label: string;
@@ -40,12 +40,18 @@ export function cleanItems(input: unknown): ProductCampaignItem[] {
   const seen = new Set<number>();
   const out: ProductCampaignItem[] = [];
   for (const raw of Array.isArray(input) ? input : []) {
-    const x = typeof raw === 'number' ? { id: raw } : (raw as { id?: unknown; keyword?: unknown }) ?? {};
+    const x = typeof raw === 'number' ? { id: raw } : (raw as { id?: unknown; keyword?: unknown; phrases?: unknown }) ?? {};
     const id = Number(x.id);
     if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
     seen.add(id);
     const keyword = typeof x.keyword === 'string' ? x.keyword.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
-    out.push(keyword ? { id, keyword } : { id });
+    // other searches for the same product (the sheets' buy phrases): up to 8, each short
+    const phrases = (Array.isArray(x.phrases) ? x.phrases : [])
+      .filter((v): v is string => typeof v === 'string')
+      .map(v => v.replace(/\s+/g, ' ').trim().slice(0, 120))
+      .filter((v, i, a) => v && v !== keyword && a.indexOf(v) === i)
+      .slice(0, 8);
+    out.push({ id, ...(keyword ? { keyword } : {}), ...(phrases.length ? { phrases } : {}) });
   }
   return out;
 }
@@ -206,7 +212,7 @@ async function run() {
           const p = await getProduct(item.id);
           entry.name = p.name;
           const links = categoryLinks(p.categories);
-          let { draft, issues } = await draftProduct(p, links, { keyword: item.keyword, ctx });
+          let { draft, issues } = await draftProduct(p, links, { keyword: item.keyword, phrases: item.phrases, ctx });
           // invented addresses: keep the text, drop the links
           if (issues.some(i => i.startsWith('لینک ناشناخته'))) {
             draft = { ...draft, bodyMd: stripUnknownLinks(draft.bodyMd, links) } as ProductDraft;
