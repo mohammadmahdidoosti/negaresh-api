@@ -571,7 +571,9 @@ export function startCampaignWorker(): void {
     setInterval(() => void tick(), 15_000).unref?.();
     setInterval(() => void heartbeat(), HEARTBEAT_MS).unref?.();
     // categories the store merged away stay out of links and related blocks after a restart
-    void import('./merged').then(m => m.applyMerged()).catch(() => undefined);
+    // the store's merge list at start and every 6 hours (a merged category gets no links or related blocks)
+    void import('./merged').then(m => m.applyMerged().then(() => m.syncMergedFromStore())).catch(() => undefined);
+    setInterval(() => void import('./merged').then(m => m.syncMergedFromStore()).catch(() => undefined), 6 * 3600_000).unref?.();
     void import('./foster').then(m => m.loadFoster()).catch(() => undefined);
     // a product campaign lost to a restart carries on without anyone opening its status
     setInterval(() => void import('./productCampaign').then(m => m.productCampaignStatus()).catch(() => undefined), 60_000).unref?.();

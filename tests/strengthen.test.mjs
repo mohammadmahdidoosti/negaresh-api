@@ -247,3 +247,17 @@ test("product campaign skips products Negaresh already saved", async () => {
   assert.equal(savedSince({ history: [{ time: "2026-12-26T10:00:00Z", fields: ["image_alt"] }] }, "2026-12-26T07:00:00Z"), false);
   assert.equal(savedSince({}, "2026-12-26T07:00:00Z"), false);
 });
+
+test("the store's merge list: ids; mark and restore", async () => {
+  const { mergedIdsFrom } = await jiti.import("../src/lib/content/merged.ts");
+  assert.deepEqual(mergedIdsFrom({ items: [{ id: 4272, target: 4271 }, { id: "12769", target: 4519 }, {}], total: 2 }), [4272, 12769]);
+  assert.deepEqual(mergedIdsFrom(null), []);
+  const { markMerged, restoreMerged, searchCategories, wpTermIdOf, getCategory } = await jiti.import("../src/lib/content/taxonomy.ts");
+  const c = searchCategories("", { hasProducts: true, limit: 100000 }).find(x => wpTermIdOf(x.id));
+  if (!c) return;
+  const before = c.products;
+  assert.equal(markMerged(new Set([wpTermIdOf(c.id)])), 1);
+  assert.equal(getCategory(c.id).products, 0);
+  restoreMerged();
+  assert.equal(getCategory(c.id).products, before);
+});

@@ -9,8 +9,9 @@ import { gunzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { kv } from './store';
-import { storeApiPost } from './storeApi';
-import { markMerged } from './taxonomy';
+import { storeApiGet, storeApiPost } from './storeApi';
+import { markMerged, restoreMerged } from './taxonomy';
+export { restoreMerged };
 import { resetLinkDictionary } from './links';
 
 const KEY = 'store:merged';
@@ -66,4 +67,35 @@ export async function applyMerged(extra: Iterable<number> = []): Promise<number>
   const n = markMerged(all);
   resetLinkDictionary();
   return n;
+}
+
+/** Ids from the store's merge list answer ({ items: [{ id, target }] }), pure. */
+export function mergedIdsFrom(answer: unknown): number[] {
+  const items = (answer as { items?: unknown })?.items;
+  return (Array.isArray(items) ? items : []).map(i => Number((i as { id?: unknown })?.id)).filter(n => Number.isInteger(n) && n > 0);
+}
+
+/**
+ * The store's full list of merged categories (caravan/v1/merged-categories, all merges with their final target), in
+ * pages of 5000. It replaces the remembered set, so a category the store brings back is linked again. Returns the
+ * count, or null when the store can't be read (the remembered set stays as it was).
+ */
+export async function syncMergedFromStore(opts: { apply?: boolean } = {}): Promise<number | null> {
+  const ids: number[] = [];
+  try {
+    for (let page = 1; page <= 20; page++) {
+      const r = await storeApiGet<{ items?: unknown[]; pages?: number }>(`/merged-categories?page=${page}&per_page=5000`, { timeoutMs: 30_000 });
+      ids.push(...mergedIdsFrom(r));
+      if (!r?.items?.length || page >= Number(r.pages ?? 1)) break;
+    }
+  } catch {
+    return null;
+  }
+  const client = await kv();
+  if (client) {
+    await client.del(KEY);
+    if (ids.length) for (let i = 0; i < ids.length; i += 2000) await client.sAdd(KEY, ids.slice(i, i + 2000).map(String));
+  }
+  if (opts.apply !== false) await applyMerged(ids);
+  return ids.length;
 }

@@ -270,15 +270,29 @@ export function wpTermIdOf(id: string): number | undefined {
 }
 
 /** Categories the store has merged away: product count 0 (out of links, related blocks and refreshes). Returns how many changed. */
+const mergedCounts = new Map<string, number>();
 export function markMerged(wpIds: Set<number>): number {
   let n = 0;
   for (const cat of load().byId.values()) {
     const wp = wpTermIdOf(cat.id);
     if (wp !== undefined && wpIds.has(wp) && cat.products > 0) {
+      mergedCounts.set(cat.id, cat.products);
       cat.products = 0;
       n++;
     }
   }
+  return n;
+}
+
+/** Give marked categories their counts back (to see which pages still link to them before marking again). */
+export function restoreMerged(): number {
+  const s = load();
+  for (const [id, n] of mergedCounts) {
+    const cat = s.byId.get(id);
+    if (cat && cat.products === 0) cat.products = n;
+  }
+  const n = mergedCounts.size;
+  mergedCounts.clear();
   return n;
 }
 

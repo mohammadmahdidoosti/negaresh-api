@@ -4,9 +4,9 @@
  */
 import { relinkCategory, relinkPlan } from './publish';
 import { storeApiPost } from './storeApi';
-import { applyMerged, knownMerged, mergedFromErrors, probeMerged, rememberMerged } from './merged';
+import { applyMerged, knownMerged, mergedFromErrors, probeMerged, rememberMerged, restoreMerged, syncMergedFromStore } from './merged';
 import { getResult, kv, listResults } from './store';
-import { planLinks, structuralLinks } from './links';
+import { planLinks, resetLinkDictionary, structuralLinks } from './links';
 import { childrenOf, getCategory, searchCategories, wpTermIdOf } from './taxonomy';
 import { inboundCounts, resetInbound } from './inbound';
 import { planFoster, saveFoster, setFoster } from './foster';
@@ -62,8 +62,12 @@ async function runRelink(concurrency?: number, opts: { linkingToSince?: number; 
   // the pages that still link to a merged one; otherwise just take the known ones out of the tree first
   let merged = new Set<number>();
   if (opts.mergedFix) {
-    const ids = searchCategories('', { hasProducts: true, limit: 1_000_000 }).map(c => wpTermIdOf(c.id)).filter((n): n is number => !!n);
-    merged = new Set([...(await knownMerged()), ...(await probeMerged(ids))]);
+    // the store's merge list (one or two requests); the slow probe only when the store can't give it
+    const listed = await syncMergedFromStore({ apply: false });
+    if (listed === null) {
+      const ids = searchCategories('', { hasProducts: true, limit: 1_000_000 }).map(c => wpTermIdOf(c.id)).filter((n): n is number => !!n);
+      merged = new Set([...(await knownMerged()), ...(await probeMerged(ids))]);
+    } else merged = await knownMerged();
   } else await applyMerged();
   const newest = new Map<string, { resultId: string; createdAt: string }>();
   const results = await listResults();
@@ -95,6 +99,9 @@ async function runRelink(concurrency?: number, opts: { linkingToSince?: number; 
     queue = keep;
   }
   if (opts.mergedFix) {
+    // pages written before a category was taken out still link to it: see the tree as it was, then take them out
+    restoreMerged();
+    resetLinkDictionary();
     const isMerged = (id: string) => merged.has(wpTermIdOf(id) ?? 0);
     const keep: string[] = [];
     let step = 0;
