@@ -573,6 +573,8 @@ export function startCampaignWorker(): void {
     // categories the store merged away stay out of links and related blocks after a restart
     void import('./merged').then(m => m.applyMerged()).catch(() => undefined);
     void import('./foster').then(m => m.loadFoster()).catch(() => undefined);
+    // a product campaign lost to a restart carries on without anyone opening its status
+    setInterval(() => void import('./productCampaign').then(m => m.productCampaignStatus()).catch(() => undefined), 60_000).unref?.();
   }
   void tick();
 }

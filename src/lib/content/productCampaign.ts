@@ -12,7 +12,7 @@ import { categoryByWpId } from './taxonomy';
 import { kv } from './store';
 import { storeApiPost } from './storeApi';
 
-const K = { state: 'pcamp:state', stats: 'pcamp:stats', queue: 'pcamp:queue', log: 'pcamp:log', lock: 'pcamp:lock' };
+const K = { state: 'pcamp:state', stats: 'pcamp:stats', queue: 'pcamp:queue', log: 'pcamp:log', lock: 'pcamp:lock', outcome: 'pcamp:outcome' };
 
 export interface ProductCampaignItem { id: number; keyword?: string; phrases?: string[] }
 export interface ProductCampaignState {
@@ -28,6 +28,11 @@ export interface ProductCampaignState {
   held: number;
   failed: number;
   spentUsd: number;
+  /** products already saved by Negaresh since this time (the store's history) are skipped without a draft */
+  skipSavedSince?: string;
+  /** do not start before this time (a night run started by day) */
+  notBefore?: string;
+  skipped?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -114,6 +119,7 @@ async function readState(): Promise<ProductCampaignState | null> {
   const s = JSON.parse(raw) as ProductCampaignState;
   const c = await client.hGetAll(K.stats);
   for (const k of ['done', 'saved', 'held', 'failed'] as const) s[k] = Number(c[k] ?? 0);
+  s.skipped = Number(c.skipped ?? 0);
   s.spentUsd = Number(c.microUsd ?? 0) / 1e6;
   return s;
 }
@@ -134,15 +140,19 @@ export async function productCampaignStatus() {
   const log = client ? (await client.lRange(K.log, 0, 49)).map(l => JSON.parse(l)) : [];
   const queued = client ? await client.lLen(K.queue) : 0;
   const lastBatch = client ? await client.get('pcamp:lastBatch') : null;
-  return { running: flag.running, queued, state, log, lastBatch };
+  // ids per outcome (held / failed), so a rerun can take exactly those
+  const outcomes = client ? await client.hGetAll(K.outcome) : {};
+  const byOutcome: Record<string, number[]> = {};
+  for (const [id, o] of Object.entries(outcomes)) if (o === 'held' || o === 'failed') (byOutcome[o] ??= []).push(Number(id));
+  return { running: flag.running, queued, state, log, lastBatch, heldIds: byOutcome.held ?? [], failedIds: byOutcome.failed ?? [] };
 }
 
-export async function startProductCampaign(opts: { items: ProductCampaignItem[]; label?: string; save?: boolean; concurrency?: number; maxUsd?: number }) {
+export async function startProductCampaign(opts: { items: ProductCampaignItem[]; label?: string; save?: boolean; concurrency?: number; maxUsd?: number; skipSavedSince?: string; notBefore?: string }) {
   const client = await kv();
   if (!client) throw new Error('Redis در دسترس نیست.');
   const current = await readState();
   if (current && (current.status === 'running' || current.status === 'paused')) throw new Error('یک کمپین محصول هنوز باز است؛ اول آن را تمام یا لغو کنید.');
-  await client.del([K.queue, K.log, K.stats]);
+  await client.del([K.queue, K.log, K.stats, K.outcome]);
   for (let i = 0; i < opts.items.length; i += 500) await client.rPush(K.queue, opts.items.slice(i, i + 500).map(x => JSON.stringify(x)));
   const now = new Date().toISOString();
   const state: ProductCampaignState = {
@@ -158,6 +168,8 @@ export async function startProductCampaign(opts: { items: ProductCampaignItem[];
     held: 0,
     failed: 0,
     spentUsd: 0,
+    ...(opts.skipSavedSince && !Number.isNaN(Date.parse(opts.skipSavedSince)) ? { skipSavedSince: new Date(opts.skipSavedSince).toISOString() } : {}),
+    ...(opts.notBefore && !Number.isNaN(Date.parse(opts.notBefore)) ? { notBefore: new Date(opts.notBefore).toISOString() } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -192,6 +204,10 @@ async function run() {
       for (;;) {
         state = (await readState()) ?? state;
         if (!state || state.status !== 'running') return;
+        if (state.notBefore && Date.now() < Date.parse(state.notBefore)) {
+          await new Promise(r => setTimeout(r, Math.min(60_000, Date.parse(state!.notBefore!) - Date.now() + 100)));
+          continue;
+        }
         if (slot >= state.concurrency) {
           // a spare worker: wait while there is work for the others, stop when the queue is empty
           if ((await client.lLen(K.queue)) === 0) return;
@@ -212,6 +228,12 @@ async function run() {
         try {
           const p = await getProduct(item.id);
           entry.name = p.name;
+          if (state.skipSavedSince && savedSince(p, state.skipSavedSince)) {
+            entry.outcome = 'skipped';
+            await client.hIncrBy(K.stats, 'skipped', 1);
+            await client.hSet(K.outcome, String(item.id), 'skipped');
+            continue;
+          }
           const links = categoryLinks(p.categories);
           let { draft, issues } = await draftProduct(p, links, { keyword: item.keyword, phrases: item.phrases, ctx });
           // invented addresses: keep the text, drop the links
@@ -240,6 +262,7 @@ async function run() {
         entry.usd = Number(usd.toFixed(5));
         await client.hIncrBy(K.stats, 'done', 1);
         await client.hIncrBy(K.stats, outcome, 1);
+        await client.hSet(K.outcome, String(item.id), outcome);
         if (usd > 0) await client.hIncrBy(K.stats, 'microUsd', Math.round(usd * 1e6));
         await client.lPush(K.log, JSON.stringify(entry));
         await client.lTrim(K.log, 0, 499);
@@ -340,4 +363,13 @@ async function flushBatch(): Promise<void> {
   } finally {
     batcher.sending = false;
   }
+}
+
+/** Did Negaresh already save this product's description since a time? (the store's history: [{ time, fields }]) Pure. */
+export function savedSince(p: { history?: unknown; [k: string]: unknown }, since: string): boolean {
+  const t0 = Date.parse(since);
+  return (Array.isArray(p.history) ? p.history : []).some(h => {
+    const x = h as { time?: string; fields?: unknown };
+    return Date.parse(x?.time ?? '') >= t0 && Array.isArray(x.fields) && x.fields.includes('description');
+  });
 }

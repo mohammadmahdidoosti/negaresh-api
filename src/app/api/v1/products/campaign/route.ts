@@ -1,7 +1,7 @@
 /**
  * Product campaign (product descriptions for many products, in the background):
  *   GET   /api/v1/products/campaign — state, counters, queue length, last 50 log entries
- *   POST  /api/v1/products/campaign { items: [{ id, keyword?, phrases? }] (≤ 20,000) | bundle: 'd' (a shipped list in data/product-campaign-<bundle>.json.gz), label?, save? (default true), concurrency? (1–16, default 4), maxUsd? (default 5) }
+ *   POST  /api/v1/products/campaign { items: [{ id, keyword?, phrases? }] (≤ 20,000) | bundle: 'd' (a shipped list in data/product-campaign-<bundle>.json.gz), label?, save? (default true), concurrency? (1–16, default 4), maxUsd? (default 5), skipSavedSince? (ISO: skip products saved since then), notBefore? (ISO: start then) }
  *   PATCH /api/v1/products/campaign { action: 'pause' | 'resume' | 'cancel', maxUsd?, concurrency? }
  * Only the SEO title and description, short and full description and image alt are written; the product's name stays.
  */
@@ -52,6 +52,8 @@ export async function POST(request: Request) {
       save: body.save !== false,
       concurrency: typeof body.concurrency === 'number' ? body.concurrency : undefined,
       maxUsd: typeof body.maxUsd === 'number' ? body.maxUsd : undefined,
+      skipSavedSince: typeof body.skipSavedSince === 'string' ? body.skipSavedSince : undefined,
+      notBefore: typeof body.notBefore === 'string' ? body.notBefore : undefined,
     });
     return Response.json({ ok: true, state }, { status: 202 });
   } catch (error) {

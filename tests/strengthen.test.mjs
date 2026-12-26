@@ -238,3 +238,12 @@ test("product campaign batch answers: refused ids", async () => {
   assert.deepEqual([...refusedIds(ans, true)], [2]);
   assert.equal(refusedIds(null).size, 0);
 });
+
+test("product campaign skips products Negaresh already saved", async () => {
+  const { savedSince } = await jiti.import("../src/lib/content/productCampaign.ts");
+  const p = { history: [{ version: "x", time: "2026-12-26T08:03:15+00:00", fields: ["short_description", "description"] }] };
+  assert.equal(savedSince(p, "2026-12-26T07:00:00Z"), true);
+  assert.equal(savedSince(p, "2026-12-26T09:00:00Z"), false);
+  assert.equal(savedSince({ history: [{ time: "2026-12-26T10:00:00Z", fields: ["image_alt"] }] }, "2026-12-26T07:00:00Z"), false);
+  assert.equal(savedSince({}, "2026-12-26T07:00:00Z"), false);
+});
