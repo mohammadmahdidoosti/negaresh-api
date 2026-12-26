@@ -222,3 +222,10 @@ test("product campaign items keep other search phrases (deduped, max 8, not the 
   const m = productMessages({ id: 9, name: "روتر", categories: [] }, [], "روتر سیسکو 2811", ["قیمت روتر سیسکو 2811"]);
   assert.ok(m[1].content.includes("«قیمت روتر سیسکو 2811»"));
 });
+
+test("product campaign waits what the store's 429 asks", async () => {
+  const { retryAfterMs } = await jiti.import("../src/lib/content/productCampaign.ts");
+  assert.equal(retryAfterMs('429 {"code":"caravan_rate_limited","data":{"status":429,"retry_after":24}}'), 24500);
+  assert.equal(retryAfterMs("429"), 25500);
+  assert.equal(retryAfterMs('"retry_after":500'), 90500);
+});

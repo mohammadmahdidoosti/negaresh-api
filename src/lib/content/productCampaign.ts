@@ -227,7 +227,7 @@ async function run() {
             outcome = 'held';
             entry.issues = issues.slice(0, 4);
           } else {
-            await storeApiPost('/product-content', { preview: !state.save, items: [productItem(item.id, draft)] });
+            await postWithRetry({ preview: !state.save, items: [productItem(item.id, draft)] });
             outcome = 'saved';
             entry.seoTitle = draft.seoTitle;
           }
@@ -254,5 +254,26 @@ async function run() {
     clearInterval(renew);
     flag.running = false;
     await client.del(K.lock).catch(() => undefined);
+  }
+}
+
+/** Wait the store asks for in a 429 answer (retry_after seconds; 25 if it gives none), capped at 90. Pure. */
+export function retryAfterMs(message: string): number {
+  const m = /"retry_after"\s*:\s*(\d+)/.exec(message);
+  const sec = m ? Number(m[1]) : 25;
+  return Math.min(90, Math.max(1, sec)) * 1000 + 500;
+}
+
+/** A 429 means the store refused the request without writing, so it is safe to send again (up to 4 tries). */
+async function postWithRetry(body: unknown): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await storeApiPost('/product-content', body);
+      return;
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status !== 429 || attempt >= 4) throw error;
+      await new Promise(resolve => setTimeout(resolve, retryAfterMs(error instanceof Error ? error.message : '')));
+    }
   }
 }
