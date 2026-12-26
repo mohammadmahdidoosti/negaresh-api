@@ -188,3 +188,28 @@ test("merged categories from the batch endpoint's errors", async () => {
   assert.deepEqual(mergedFromErrors([{ id: 4180, error: "merged_category" }, { id: 5, error: "not_found" }, { id: "6259", error: "merged_category" }, null]), [4180, 6259]);
   assert.deepEqual(mergedFromErrors(undefined), []);
 });
+
+test("foster plan: needy categories get donors up to 3 links, no donor over its cap", async () => {
+  const { planFoster } = await jiti.import("../src/lib/content/foster.ts");
+  const donors = { a: ["d1", "d2", "d3", "d4"], b: ["d1", "d2"], c: ["d1"], done: ["d1"] };
+  const plan = planFoster([{ id: "a", inbound: 0 }, { id: "b", inbound: 1 }, { id: "c", inbound: 2 }, { id: "done", inbound: 3 }], id => donors[id], { want: 3, cap: 2 });
+  assert.deepEqual(Object.fromEntries(plan), { d1: ["a", "b"], d2: ["a", "b"], d3: ["a"] });
+});
+
+test("foster links show in the donor's related block, without repeats", async () => {
+  const { setFoster } = await jiti.import("../src/lib/content/foster.ts");
+  const { structuralLinks } = await jiti.import("../src/lib/content/links.ts");
+  const { searchCategories, childrenOf, getCategory } = await jiti.import("../src/lib/content/taxonomy.ts");
+  const parent = searchCategories("", { hasProducts: true, limit: 50000 }).find(c => childrenOf(c).length >= 12);
+  const kids = childrenOf(parent);
+  const donor = kids[0], far = kids[Math.floor(kids.length / 2)];
+  const before = structuralLinks(donor.id).siblings.map(t => t.id);
+  assert.ok(!before.includes(far.id) || kids.length < 6);
+  setFoster(new Map([[donor.id, [far.id, far.id, before[0], parent.id]]]));
+  const after = structuralLinks(donor.id).siblings.map(t => t.id);
+  setFoster(new Map());
+  assert.equal(after.filter(id => id === far.id).length, 1);
+  assert.equal(after.length, new Set(after).size);
+  assert.ok(!after.includes(parent.id));
+  assert.ok(getCategory(far.id));
+});

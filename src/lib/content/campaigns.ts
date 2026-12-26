@@ -572,6 +572,7 @@ export function startCampaignWorker(): void {
     setInterval(() => void heartbeat(), HEARTBEAT_MS).unref?.();
     // categories the store merged away stay out of links and related blocks after a restart
     void import('./merged').then(m => m.applyMerged()).catch(() => undefined);
+    void import('./foster').then(m => m.loadFoster()).catch(() => undefined);
   }
   void tick();
 }

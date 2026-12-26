@@ -7,7 +7,9 @@ import { storeApiPost } from './storeApi';
 import { applyMerged, knownMerged, mergedFromErrors, probeMerged, rememberMerged } from './merged';
 import { getResult, kv, listResults } from './store';
 import { planLinks, structuralLinks } from './links';
-import { getCategory, searchCategories, wpTermIdOf } from './taxonomy';
+import { childrenOf, getCategory, searchCategories, wpTermIdOf } from './taxonomy';
+import { inboundCounts, resetInbound } from './inbound';
+import { planFoster, saveFoster, setFoster } from './foster';
 
 const STATE = 'relink:state';
 const LOCK = 'relink:lock';
@@ -33,7 +35,7 @@ export async function setRelinkWorkers(n: number): Promise<number> {
 }
 
 /** One run at a time across route bundles and instances (Redis lock, renewed while running). */
-export async function startRelink(concurrency?: number, opts: { linkingToSince?: number; mergedFix?: boolean } = {}): Promise<boolean> {
+export async function startRelink(concurrency?: number, opts: { linkingToSince?: number; mergedFix?: boolean; foster?: boolean } = {}): Promise<boolean> {
   if (flag.running) return false;
   const client = await kv();
   if (!client || !(await client.set(LOCK, '1', { NX: true, EX: 90 }))) return false;
@@ -53,7 +55,7 @@ export function relinkWorkers(asked?: number, env = process.env.CONTENT_RELINK_C
   return Math.max(1, Math.min(16, Math.floor(n)));
 }
 
-async function runRelink(concurrency?: number, opts: { linkingToSince?: number; mergedFix?: boolean } = {}) {
+async function runRelink(concurrency?: number, opts: { linkingToSince?: number; mergedFix?: boolean; foster?: boolean } = {}) {
   const client = await kv();
   if (!client) return;
   // merged categories: with mergedFix, ask the store about every category Negaresh counts products for, then keep only
@@ -106,6 +108,28 @@ async function runRelink(concurrency?: number, opts: { linkingToSince?: number; 
     }
     queue = keep;
     await applyMerged(merged);
+  }
+  // foster: plan links for categories (3+ products) that fewer than 3 texts link to, then refresh only the donor pages
+  if (opts.foster) {
+    setFoster(new Map());
+    const { inbound, withText } = await inboundCounts({ fresh: true });
+    const needy = searchCategories('', { hasProducts: true, limit: 1_000_000 })
+      .filter(c => c.products >= 3 && (inbound.get(c.id) ?? 0) < 3)
+      .sort((a, b) => b.products - a.products)
+      .map(c => ({ id: c.id, inbound: inbound.get(c.id) ?? 0 }));
+    const linksTo = (donor: string, target: string) => {
+      const s = structuralLinks(donor, { children: 8, siblings: 4 });
+      return s.parent?.id === target || s.children.some(t => t.id === target) || s.siblings.some(t => t.id === target);
+    };
+    const donorsOf = (id: string) => fosterDonors(id, withText).filter(d => !linksTo(d, id));
+    const plan = planFoster(needy, donorsOf, { want: 3, cap: 4 });
+    await saveFoster(plan);
+    resetInbound();
+    const donors = new Set(plan.keys());
+    queue = queue.filter(rid => {
+      const r = byId.get(rid);
+      return !!r && donors.has(r.category.id);
+    });
   }
   await client.set(WORKERS, String(relinkWorkers(concurrency)));
   let target = relinkWorkers(concurrency);
@@ -181,4 +205,28 @@ async function runRelink(concurrency?: number, opts: { linkingToSince?: number; 
   }
   await save();
   await client.set(RELINK_LAST, new Date().toISOString());
+}
+
+/**
+ * Pages that could foster a category, best first: siblings with text (starting next to it and wrapping, so the load
+ * spreads), then cousins (children of its parent's siblings), then its parent's siblings, then its grandparent.
+ */
+export function fosterDonors(id: string, withText: Set<string>): string[] {
+  const self = getCategory(id);
+  if (!self?.parent) return [];
+  const parent = getCategory(self.parent);
+  if (!parent) return [];
+  const out: string[] = [];
+  const push = (cid: string) => {
+    if (cid !== id && withText.has(cid) && !out.includes(cid)) out.push(cid);
+  };
+  const sibs = childrenOf(parent);
+  const i = Math.max(0, sibs.findIndex(c => c.id === id));
+  for (let k = 1; k < sibs.length; k++) push(sibs[(i + k) % sibs.length].id);
+  const grand = parent.parent ? getCategory(parent.parent) : undefined;
+  const aunts = grand ? childrenOf(grand).filter(c => c.id !== parent.id) : [];
+  for (const a of aunts.slice(0, 12)) for (const c of childrenOf(a).slice(0, 6)) push(c.id);
+  for (const a of aunts) push(a.id);
+  if (grand) push(grand.id);
+  return out;
 }

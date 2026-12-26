@@ -11,6 +11,7 @@
  * as new categories are published.
  */
 import { storeBaseUrl } from './site';
+import { fosterFor } from './foster';
 import { ancestors, childrenOf, getCategory, norm, searchCategories, type Category } from './taxonomy';
 
 export interface LinkTarget {
@@ -164,8 +165,24 @@ export function structuralLinks(selfId: string, opts: { children?: number; sibli
   return {
     ...(parent ? { parent: toTarget(parent) } : {}),
     children: childrenOf(self).slice(0, opts.children ?? 8).map(toTarget),
-    siblings: neighbours(self.parent ? childrenOf(getCategory(self.parent)!) : [], self.id, opts.siblings ?? 4).map(toTarget),
+    siblings: withFoster(neighbours(self.parent ? childrenOf(getCategory(self.parent)!) : [], self.id, opts.siblings ?? 4), self, parent).map(toTarget),
   };
+}
+
+/** The neighbours plus the categories this page fosters (see foster.ts), without repeats, children or the parent. */
+function withFoster(list: Category[], self: Category, parent?: Category): Category[] {
+  const extra = fosterFor(self.id);
+  if (!extra.length) return list;
+  const seen = new Set([self.id, ...(parent ? [parent.id] : []), ...list.map(c => c.id), ...childrenOf(self).slice(0, 8).map(c => c.id)]);
+  const out = [...list];
+  for (const id of extra) {
+    const c = getCategory(id);
+    if (c && c.products > 0 && !seen.has(id)) {
+      seen.add(id);
+      out.push(c);
+    }
+  }
+  return out;
 }
 
 /**
