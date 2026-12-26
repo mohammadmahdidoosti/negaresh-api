@@ -95,6 +95,8 @@ async function findTermId(slug: string): Promise<{ id: number; name: string } | 
 }
 
 export async function buildPayload(result: ContentResult): Promise<PublishPayload> {
+  // merged categories out of the tree in this copy of it, before any link is planned
+  await import('./merged').then(m => m.ensureMerged()).catch(() => undefined);
   const cat = getCategory(result.category.id);
   if (!cat) throw new Error('دسته در تاکسونومی نیست.');
   const term = await findTermId(cat.slug);
@@ -259,6 +261,7 @@ export const storeUrl = storeBaseUrl;
  * is to be written. Reads the current page (a read clears no cache); the write goes in a batch (see relink.ts).
  */
 export async function relinkPlan(result: ContentResult): Promise<{ kind: 'write'; termId: number; html: string } | { kind: 'same' | 'unpublished' | 'missing' }> {
+  await import('./merged').then(m => m.ensureMerged()).catch(() => undefined);
   const cat = getCategory(result.category.id);
   if (!cat) return { kind: 'missing' };
   const term = await findTermId(cat.slug);

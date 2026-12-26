@@ -99,3 +99,21 @@ export async function syncMergedFromStore(opts: { apply?: boolean } = {}): Promi
   if (opts.apply !== false) await applyMerged(ids);
   return ids.length;
 }
+
+/**
+ * The server-start code (instrumentation) has its own copy of the tree, so routes take the merge list themselves:
+ * once per copy and again after 6 hours (the store's list, or the remembered set when the store can't be read).
+ */
+const copy = { at: 0, running: undefined as Promise<void> | undefined };
+export async function ensureMerged(): Promise<void> {
+  if (Date.now() - copy.at < 6 * 3600_000) return;
+  copy.running ??= (async () => {
+    try {
+      if ((await syncMergedFromStore()) === null) await applyMerged();
+      copy.at = Date.now();
+    } finally {
+      copy.running = undefined;
+    }
+  })();
+  await copy.running;
+}

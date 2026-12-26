@@ -8,6 +8,7 @@ import { requireApiKey } from '@/lib/api/auth';
 import { applyLinks, duplicateNames, planLinks, structuralLinks } from '@/lib/content/links';
 import { getResult } from '@/lib/content/store';
 import { inboundStatus } from '@/lib/content/inbound';
+import { ensureMerged } from '@/lib/content/merged';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,6 +16,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
+  await ensureMerged().catch(() => undefined);
   const url = new URL(request.url);
   if (url.searchParams.get('duplicates')) return Response.json({ ok: true, duplicates: duplicateNames() });
   if (url.searchParams.get('inbound')) {
