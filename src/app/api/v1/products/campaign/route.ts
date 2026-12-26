@@ -1,11 +1,14 @@
 /**
  * Product campaign (product descriptions for many products, in the background):
  *   GET   /api/v1/products/campaign — state, counters, queue length, last 50 log entries
- *   POST  /api/v1/products/campaign { items: [{ id, keyword? }] (≤ 20,000), label?, save? (default true), concurrency? (1–8, default 4), maxUsd? (default 5) }
+ *   POST  /api/v1/products/campaign { items: [{ id, keyword?, phrases? }] (≤ 20,000) | bundle: 'd' (a shipped list in data/product-campaign-<bundle>.json.gz), label?, save? (default true), concurrency? (1–8, default 4), maxUsd? (default 5) }
  *   PATCH /api/v1/products/campaign { action: 'pause' | 'resume' | 'cancel', maxUsd?, concurrency? }
  * Only the SEO title and description, short and full description and image alt are written; the product's name stays.
  */
 import { apiError, requireApiKey } from '@/lib/api/auth';
+import { gunzipSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { cleanItems, controlProductCampaign, productCampaignStatus, startProductCampaign } from '@/lib/content/productCampaign';
 
 export const runtime = 'nodejs';
@@ -29,7 +32,18 @@ export async function POST(request: Request) {
   } catch {
     return apiError(400, 'invalid_json', 'بدنهٔ درخواست JSON معتبر نیست.');
   }
-  const items = cleanItems(body.items);
+  // bundle: a list shipped with the app (too large to paste through the browser)
+  let raw: unknown = body.items;
+  if (typeof body.bundle === 'string') {
+    if (!/^[a-z0-9-]{1,32}$/.test(body.bundle)) return apiError(400, 'invalid_bundle', 'نام bundle معتبر نیست.');
+    try {
+      const dir = process.env.CONTENT_DATA_DIR || join(process.cwd(), 'data');
+      raw = JSON.parse(gunzipSync(readFileSync(join(dir, `product-campaign-${body.bundle}.json.gz`))).toString('utf8'));
+    } catch {
+      return apiError(404, 'no_bundle', 'این bundle پیدا نشد.');
+    }
+  }
+  const items = cleanItems(raw);
   if (!items.length || items.length > 20_000) return apiError(400, 'invalid_items', 'items باید ۱ تا ۲۰٬۰۰۰ کالا باشد.');
   try {
     const state = await startProductCampaign({
