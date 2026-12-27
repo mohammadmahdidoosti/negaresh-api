@@ -274,7 +274,7 @@ async function run() {
           }
           // a long title or a thin short description: shortened / filled from the draft itself, no new draft
           if (issues.some(i => i.startsWith('عنوان سئو') || i.startsWith('توضیح کوتاه'))) {
-            draft = { ...draft, seoTitle: shortenTitle(draft.seoTitle), shortDescription: fillShortDescription(draft.shortDescription, draft.bodyMd) } as ProductDraft;
+            draft = { ...draft, seoTitle: shortenTitle(draft.seoTitle || item.keyword || p.name), shortDescription: fillShortDescription(draft.shortDescription, draft.bodyMd) } as ProductDraft;
             issues = checkProductDraft(draft, links);
           }
           if (issues.length) {
