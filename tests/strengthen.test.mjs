@@ -297,3 +297,14 @@ test("banned words are whole words: «امپریال» is not «ریال»", asy
   assert.equal(FORBIDDEN.test("بهترین انتخاب"), true);
   assert.equal(FORBIDDEN.test("تخفیف‌دار"), true);
 });
+
+test("weekly category-impressions sync: Friday 03:xx Tehran only, once a week", async () => {
+  const { weeklySyncDue } = await jiti.import("../src/lib/content/gscSync.ts");
+  const fri3 = Date.parse("2027-01-01T23:40:00Z"); // Sat 03:10 Tehran → no
+  assert.equal(weeklySyncDue(fri3, null), false);
+  const ok = Date.parse("2026-12-31T23:40:00Z"); // Fri 1 Jan 03:10 Tehran
+  assert.equal(weeklySyncDue(ok, null), true);
+  assert.equal(weeklySyncDue(ok, "2026-12-14T00:00:00Z"), true);
+  assert.equal(weeklySyncDue(ok, "2026-12-31T23:31:00Z"), false);
+  assert.equal(weeklySyncDue(Date.parse("2027-01-01T00:40:00Z"), null), false); // Fri 04:10 Tehran
+});

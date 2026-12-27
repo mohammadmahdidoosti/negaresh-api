@@ -1,6 +1,6 @@
 /**
- * POST /api/v1/gsc/sync-categories { force? } — send the store the category URLs with Google impressions (90 days).
- * Runs monthly by itself from the daily schedule; this route runs it now.
+ * POST /api/v1/gsc/sync-categories { force? } — send the store the category URLs with Google impressions (28 days).
+ * Runs weekly by itself (Friday 03:00 Tehran) from the daily schedule; this route runs it now.
  */
 import { requireApiKey } from '@/lib/api/auth';
 import { syncCategoryImpressions } from '@/lib/content/gscSync';

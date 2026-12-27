@@ -1,7 +1,8 @@
 /**
- * Monthly: send the store the product-category URLs that had Google impressions in the last 90 days, so its
- * thin-category noindex rule can keep those indexable. Store side: POST /wp-json/caravan/v1/gsc-impressions
- * (parts of ≤500 rows; the list is replaced only when every part of a batch has arrived).
+ * Weekly (Friday 03:00 Tehran): send the store the product-category URLs that had Google impressions in the last
+ * 28 days (ending 3 days ago, Google's lag). Store side: POST /wp-json/caravan/v1/gsc-impressions — since 27 Dec 2026
+ * the store only keeps these lists for reports (latest + dated copy); its noindex rule stays on the 23 Azar data.
+ * The last part of each batch carries force:true, as the store expects.
  */
 import { searchAnalytics } from './gsc';
 import { kv } from './store';
@@ -42,8 +43,17 @@ export function splitParts<T>(rows: T[], size = PART): T[][] {
   return parts;
 }
 
-export async function syncCategoryImpressions(opts: { force?: boolean } = {}) {
-  const rows = await categoryImpressions();
+export const GSC_SYNC_DAYS = 28;
+
+/** True once in the weekly window: Friday 03:xx Tehran (UTC+3:30, no DST), and the last sync is 5+ days old. */
+export function weeklySyncDue(now: number, last: string | null): boolean {
+  const t = new Date(now + 3.5 * 3600_000);
+  if (t.getUTCDay() !== 5 || t.getUTCHours() !== 3) return false;
+  return !last || now - Date.parse(last) > 5 * 24 * 3600_000;
+}
+
+export async function syncCategoryImpressions(opts: { force?: boolean; days?: number } = {}) {
+  const rows = await categoryImpressions(opts.days ?? GSC_SYNC_DAYS);
   if (!rows.length) throw new Error('Search Console هیچ صفحهٔ دسته‌ای برنگرداند؛ چیزی فرستاده نشد.');
   const parts = splitParts(rows);
   const batch_id = `neg-${day(new Date()).replace(/-/g, '')}-${Date.now() % 100000}`;

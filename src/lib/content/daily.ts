@@ -6,7 +6,7 @@
  */
 import { createCampaign, listCampaigns, categoriesWithCurrentResult, plannedElsewhere, retryFailedPublishes, setCampaignStatus } from './campaigns';
 import { RELINK_LAST, startRelink } from './relink';
-import { GSC_SYNC_LAST, syncCategoryImpressions } from './gscSync';
+import { GSC_SYNC_LAST, syncCategoryImpressions, weeklySyncDue } from './gscSync';
 import { applyApproved, REVIEW_LAST, startReview } from './review';
 import { kv } from './store';
 import { categoriesNeedingContent, storeApiConfigured, type NeedingItem } from './storeApi';
@@ -334,23 +334,22 @@ export function startDailySchedule(): void {
   const g = globalThis as { __negareshDailyTimer?: unknown; __negareshGscTimer?: unknown };
   if (g.__negareshDailyTimer) return;
   void loadOverlay().catch(error => console.error('[daily] overlay', error));
-  // monthly category-impressions sync to the store runs on its own timer, even when the daily content job is off
+  // weekly category-impressions sync (Friday 03:00 Tehran) to the store runs on its own timer, even when the daily content job is off
   if (process.env.CONTENT_GSC_SYNC !== 'off' && !g.__negareshGscTimer) {
     const gscTick = async () => {
       try {
         const client = await kv();
         if (!client) return;
         const gscLast = await client.get(GSC_SYNC_LAST);
-        if (gscLast && Date.now() - Date.parse(gscLast) < 30 * 24 * 3600_000) return;
+        if (!weeklySyncDue(Date.now(), gscLast)) return;
         if (!(await client.set('gsc-sync:lock', '1', { NX: true, EX: 6 * 3600 }))) return;
-        const r = await syncCategoryImpressions();
+        const r = await syncCategoryImpressions({ force: true });
         console.log('[gsc-sync]', r.rows, r.parts);
       } catch (error) {
         console.error('[gsc-sync]', error);
       }
     };
-    g.__negareshGscTimer = setInterval(gscTick, 6 * 3600_000);
-    setTimeout(gscTick, 20 * 60_000);
+    g.__negareshGscTimer = setInterval(gscTick, 10 * 60_000);
   }
   if (process.env.CONTENT_DAILY === 'off') return;
   const tick = async () => {
