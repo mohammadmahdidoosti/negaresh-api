@@ -92,6 +92,32 @@ const DROP_WORD = /\s*(بهترین|ارزان[‌\s]?ترین)\s*/g;
  * A banned word fixed where it stands instead of writing the text again: «اورجینال» becomes «اصلی», «بهترین» is
  * dropped from a title or meta line, and in the texts the sentence with the banned word is removed. Pure.
  */
+/** A title over 65 characters cut at its last « | », «،» or word break within 60 (never empty). Pure. */
+export function shortenTitle(t: string, max = 60): string {
+  const s = (t ?? '').replace(/\s+/g, ' ').trim();
+  if (s.length <= 65) return s;
+  const head = s.slice(0, max + 1);
+  for (const sep of [' | ', ' – ', ' - ', '،']) {
+    const i = head.lastIndexOf(sep);
+    if (i >= 20) return head.slice(0, i).trim();
+  }
+  const sp = head.lastIndexOf(' ');
+  return (sp >= 20 ? head.slice(0, sp) : head.slice(0, max)).trim();
+}
+
+/** A short description under 20 words filled from the body's first plain sentences (40–60 words). Pure. */
+export function fillShortDescription(short: string, bodyMd: string): string {
+  if ((short ?? '').split(/\s+/).filter(Boolean).length >= 20) return short;
+  const plain = (bodyMd ?? '').split('\n').filter(l => l.trim() && !/^\s*(#|[-*|]|\d+\.)/.test(l)).join(' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim();
+  const words = plain.split(' ');
+  if (words.length < 20) return short;
+  let out = words.slice(0, 55).join(' ');
+  const end = Math.max(out.lastIndexOf('.'), out.lastIndexOf('؛'));
+  if (end > 0 && out.slice(0, end).split(' ').length >= 25) out = out.slice(0, end + 1);
+  return out;
+}
+
 export function fixBannedWords(d: ProductDraft): ProductDraft {
   const swap = (t: string) => SWAP.reduce((acc, [re, to]) => acc.replace(re, to), t);
   const dropSentences = (t: string) =>
@@ -246,8 +272,14 @@ async function run() {
             draft = fixBannedWords(draft);
             issues = checkProductDraft(draft, links);
           }
+          // a long title or a thin short description: shortened / filled from the draft itself, no new draft
+          if (issues.some(i => i.startsWith('عنوان سئو') || i.startsWith('توضیح کوتاه'))) {
+            draft = { ...draft, seoTitle: shortenTitle(draft.seoTitle), shortDescription: fillShortDescription(draft.shortDescription, draft.bodyMd) } as ProductDraft;
+            issues = checkProductDraft(draft, links);
+          }
           if (issues.length) {
             outcome = 'held';
+            entry.seoTitle = draft.seoTitle;
             entry.issues = issues.slice(0, 4);
           } else {
             await saveBatched(!state.save, productItem(item.id, draft));

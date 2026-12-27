@@ -284,15 +284,26 @@ export function markMerged(wpIds: Set<number>): number {
   return n;
 }
 
-/** An old-style id whose store term also has its own «w<term>» entry is the same category twice: the old one goes out. */
+/**
+ * The same category entered twice (an old-style id next to its own «w<term>» entry, or two entries whose paths differ
+ * only in «1/2» against «1 2»): one stays — the «w» one, else the one with more products — and the others go out.
+ */
 export function hideTwinIds(): number {
   const s = load();
-  let n = 0;
+  const key = (c: Category) => breadcrumb(c).replace(/[\/.\-–_]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  const groups = new Map<string, Category[]>();
   for (const cat of s.byId.values()) {
-    if (cat.id.startsWith('w') || cat.products <= 0) continue;
-    const wp = wpTermIdOf(cat.id);
-    const twin = wp ? s.byId.get(`w${wp}`) : undefined;
-    if (twin && twin.products > 0) {
+    if (cat.products <= 0) continue;
+    const k = key(cat);
+    const g = groups.get(k);
+    if (g) g.push(cat);
+    else groups.set(k, [cat]);
+  }
+  let n = 0;
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    g.sort((a, b) => Number(b.id.startsWith('w')) - Number(a.id.startsWith('w')) || b.products - a.products);
+    for (const cat of g.slice(1)) {
       mergedCounts.set(cat.id, cat.products);
       cat.products = 0;
       n++;

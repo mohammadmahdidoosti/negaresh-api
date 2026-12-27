@@ -277,3 +277,15 @@ test("older DeepSeek ids run on the current one", async () => {
   assert.equal(currentModel("deepseek/deepseek-v4.1-flash-1214"), "deepseek/deepseek-v4.1-flash-1214");
   assert.equal(currentModel("anthropic/claude-sonnet-5.5"), "anthropic/claude-sonnet-5.5");
 });
+
+test("product drafts: long titles shortened, thin short descriptions filled from the body", async () => {
+  const { shortenTitle, fillShortDescription } = await jiti.import("../src/lib/content/productCampaign.ts");
+  const t = "پرینتر سه بعدی کریلیتی K1 Max | سرعت ۶۰۰ میلی‌متر، حجم چاپ بزرگ و کالیبراسیون خودکار";
+  assert.equal(shortenTitle(t), "پرینتر سه بعدی کریلیتی K1 Max");
+  assert.equal(shortenTitle("کوتاه"), "کوتاه");
+  assert.ok(shortenTitle("الف ".repeat(40)).length <= 60);
+  const body = "## معرفی\nاین دستگاه " + "کلمه ".repeat(30) + "است. جملهٔ دوم " + "واژه ".repeat(30) + "است.\n## کاربردها\n- مورد";
+  const f = fillShortDescription("کوتاه", body);
+  assert.ok(f.split(" ").length >= 20 && !f.includes("##"));
+  assert.equal(fillShortDescription("یک دو سه چهار پنج شش هفت هشت نه ده یازده دوازده سیزده چهارده پانزده شانزده هفده هجده نوزده بیست", body).startsWith("یک"), true);
+});
