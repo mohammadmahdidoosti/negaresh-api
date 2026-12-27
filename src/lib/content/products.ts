@@ -32,7 +32,8 @@ export interface ProductDraft {
 
 export interface LinkTarget { name: string; url: string }
 
-export const FORBIDDEN = /(بهترین|نمایندگی|نماینده رسمی|اورجینال|ارزان[‌\s]?ترین|ارسال (فوری|رایگان)|گارانتی|ضمانت|تومان|ریال|تخفیف|موجودی محدود)/;
+/** Whole words only: «ریال» inside «امپریال» (Imperial) or «تومان» inside another word is not a price. */
+export const FORBIDDEN = /(?<![\u0600-\u06FF])(بهترین|نمایندگی|نماینده رسمی|اورجینال|ارزان[‌\s]?ترین|ارسال (فوری|رایگان)|گارانتی|ضمانت|تومان|ریال|تخفیف|موجودی محدود)(?![\u0600-\u06FF])/;
 
 export function attributesText(p: ProductData): string {
   const a = p.attributes;

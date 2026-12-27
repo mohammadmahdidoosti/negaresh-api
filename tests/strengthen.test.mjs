@@ -289,3 +289,11 @@ test("product drafts: long titles shortened, thin short descriptions filled from
   assert.ok(f.split(" ").length >= 20 && !f.includes("##"));
   assert.equal(fillShortDescription("یک دو سه چهار پنج شش هفت هشت نه ده یازده دوازده سیزده چهارده پانزده شانزده هفده هجده نوزده بیست", body).startsWith("یک"), true);
 });
+
+test("banned words are whole words: «امپریال» is not «ریال»", async () => {
+  const { FORBIDDEN } = await jiti.import("../src/lib/content/products.ts");
+  assert.equal(FORBIDDEN.test("تشک زایس امپریال"), false);
+  assert.equal(FORBIDDEN.test("قیمت ۲۰۰ هزار ریال"), true);
+  assert.equal(FORBIDDEN.test("بهترین انتخاب"), true);
+  assert.equal(FORBIDDEN.test("تخفیف‌دار"), true);
+});
