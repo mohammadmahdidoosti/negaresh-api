@@ -308,3 +308,24 @@ test("weekly category-impressions sync: Friday 03:xx Tehran only, once a week", 
   assert.equal(weeklySyncDue(ok, "2026-12-31T23:31:00Z"), false);
   assert.equal(weeklySyncDue(Date.parse("2027-01-01T00:40:00Z"), null), false); // Fri 04:10 Tehran
 });
+
+test("crawl sheet → product items: model rows take E as keyword and anchor, others only as a phrase", async () => {
+  const { crawlItems, crawlNightDue } = await jiti.import("../src/lib/content/crawl.ts");
+  const rows = [
+    { row: 2, e: "گوشی پزشکی لیتمن کلاسیک 3", j: "گوشی پزشکی لیتمن (51234)", k: "صفحهٔ کالای مدل", o: "قیمت گوشی پزشکی لیتمن کلاسیک 3 | گوشی پزشکی لیتمن کلاسیک 3 | لیتمن کلاسیک ۳ اصل", p: "901, 902" },
+    { row: 3, e: "خرید چای چینی", j: "چای چینی (2464)", k: "زیردستهٔ برند/خودرو", o: "چای چینی | خرید چای چینی ارزان", p: "903 902" },
+    { row: 4, e: "x", j: "y (1)", k: "", o: "", p: "" },
+  ];
+  const items = crawlItems(rows, id => id === 901);
+  assert.deepEqual(items.map(i => i.id), [902, 903]);
+  assert.equal(items[0].keyword, "گوشی پزشکی لیتمن کلاسیک 3");
+  assert.equal(items[0].anchor, "گوشی پزشکی لیتمن کلاسیک 3");
+  assert.equal(items[0].categoryId, 51234);
+  assert.deepEqual(items[0].phrases, ["لیتمن کلاسیک ۳ اصل"]);
+  assert.equal(items[1].keyword, undefined);
+  assert.equal(items[1].anchor, undefined);
+  assert.deepEqual(items[1].phrases, ["چای چینی"]);
+  assert.equal(crawlNightDue(Date.parse("2026-12-27T22:40:00Z"), null), true); // 02:10 Tehran
+  assert.equal(crawlNightDue(Date.parse("2026-12-27T22:40:00Z"), "2026-12-28"), false);
+  assert.equal(crawlNightDue(Date.parse("2026-12-27T21:40:00Z"), null), false);
+});

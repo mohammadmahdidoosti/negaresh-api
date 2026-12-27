@@ -14,7 +14,8 @@ import { storeApiPost } from './storeApi';
 
 const K = { state: 'pcamp:state', stats: 'pcamp:stats', queue: 'pcamp:queue', log: 'pcamp:log', lock: 'pcamp:lock', outcome: 'pcamp:outcome' };
 
-export interface ProductCampaignItem { id: number; keyword?: string; phrases?: string[] }
+/** anchor + categoryId: the link to that category is named `anchor` and put first (crawled colour variants → the model's category, model name as anchor) */
+export interface ProductCampaignItem { id: number; keyword?: string; phrases?: string[]; anchor?: string; categoryId?: number }
 export interface ProductCampaignState {
   id: string;
   label: string;
@@ -45,7 +46,7 @@ export function cleanItems(input: unknown): ProductCampaignItem[] {
   const seen = new Set<number>();
   const out: ProductCampaignItem[] = [];
   for (const raw of Array.isArray(input) ? input : []) {
-    const x = typeof raw === 'number' ? { id: raw } : (raw as { id?: unknown; keyword?: unknown; phrases?: unknown }) ?? {};
+    const x = typeof raw === 'number' ? { id: raw } : (raw as { id?: unknown; keyword?: unknown; phrases?: unknown; anchor?: unknown; categoryId?: unknown }) ?? {};
     const id = Number(x.id);
     if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
     seen.add(id);
@@ -56,7 +57,9 @@ export function cleanItems(input: unknown): ProductCampaignItem[] {
       .map(v => v.replace(/\s+/g, ' ').trim().slice(0, 120))
       .filter((v, i, a) => v && v !== keyword && a.indexOf(v) === i)
       .slice(0, 8);
-    out.push({ id, ...(keyword ? { keyword } : {}), ...(phrases.length ? { phrases } : {}) });
+    const anchor = typeof x.anchor === 'string' ? x.anchor.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+    const categoryId = Number(x.categoryId);
+    out.push({ id, ...(keyword ? { keyword } : {}), ...(phrases.length ? { phrases } : {}), ...(anchor && Number.isInteger(categoryId) && categoryId > 0 ? { anchor, categoryId } : {}) });
   }
   return out;
 }
@@ -74,6 +77,15 @@ export function categoryLinks(categories: Array<{ id?: number; name: string; url
     if (out.length >= 4) break;
   }
   return out;
+}
+
+/** The item's category link named by its anchor and put first (added when the product's own categories lack it). */
+export function anchoredLinks(links: LinkTarget[], item: Pick<ProductCampaignItem, 'anchor' | 'categoryId'>): LinkTarget[] {
+  if (!item.anchor || !item.categoryId) return links;
+  const cat = categoryByWpId(item.categoryId);
+  if (!cat) return links;
+  const url = categoryUrl(cat);
+  return [{ name: item.anchor, url }, ...links.filter(l => l.url !== url)].slice(0, 4);
 }
 
 /** Links to addresses the text was not given become plain text (the model sometimes invents category addresses). Pure. */
@@ -260,7 +272,7 @@ async function run() {
             await client.hSet(K.outcome, String(item.id), 'skipped');
             continue;
           }
-          const links = categoryLinks(p.categories);
+          const links = anchoredLinks(categoryLinks(p.categories), item);
           let { draft, issues } = await draftProduct(p, links, { keyword: item.keyword, phrases: item.phrases, ctx });
           // invented addresses: keep the text, drop the links
           if (issues.some(i => i.startsWith('لینک ناشناخته'))) {

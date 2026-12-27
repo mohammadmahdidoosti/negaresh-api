@@ -31,14 +31,16 @@ const b64url = (s: string | Buffer) => Buffer.from(s).toString('base64').replace
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
-let token: { value: string; exp: number } | undefined;
+const tokens = new Map<string, { value: string; exp: number }>();
 
-async function accessToken(): Promise<string> {
+/** An access token of the service account for one scope (Search Console by default; the crawl sheet reads Sheets). */
+export async function accessToken(scope = SCOPE): Promise<string> {
+  const token = tokens.get(scope);
   if (token && token.exp - 60 > Date.now() / 1000) return token.value;
   const sa = account();
   const now = Math.floor(Date.now() / 1000);
   const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-  const claim = b64url(JSON.stringify({ iss: sa.client_email, scope: SCOPE, aud: sa.token_uri ?? 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }));
+  const claim = b64url(JSON.stringify({ iss: sa.client_email, scope, aud: sa.token_uri ?? 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }));
   const signer = createSign('RSA-SHA256');
   signer.update(`${head}.${claim}`);
   const jwt = `${head}.${claim}.${b64url(signer.sign(sa.private_key))}`;
@@ -50,8 +52,8 @@ async function accessToken(): Promise<string> {
   });
   const data = (await res.json()) as { access_token?: string; expires_in?: number; error_description?: string; error?: string };
   if (!res.ok || !data.access_token) throw new Error(`توکن گوگل گرفته نشد: ${data.error_description ?? data.error ?? res.status}`);
-  token = { value: data.access_token, exp: now + (data.expires_in ?? 3600) };
-  return token.value;
+  tokens.set(scope, { value: data.access_token, exp: now + (data.expires_in ?? 3600) });
+  return data.access_token;
 }
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
