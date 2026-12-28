@@ -387,10 +387,10 @@ export async function setMagStatus(ids: number[], status: 'publish' | 'draft') {
 
 /**
  * Screening before writing (owner, 28 Dec 2026): a topic is written only when it can bring a buyer to the store —
- * its store category has at least MIN_PRODUCTS (5) products and the model judges the searcher a likely buyer or user of
+ * its store category (when it has one) has at least MIN_PRODUCTS (1) product and the model judges the searcher a likely buyer or user of
  * such goods (not homework, entertainment or a test). Verdicts in Redis hash mag:screen (row → keep|skip:reason).
  */
-const MIN_PRODUCTS = 5;
+const MIN_PRODUCTS = 1; // 5 until 28 Dec 2026: the crawl is filling small categories
 /**
  * The store category a sheet row points to. The sheet's «صفحهٔ فروشگاه» holds names («منبع اگزوز بلوچی»,
  * «برف پاک کن | کوییک | عقب»), never ids: numbers like «405» are car models, not taxonomy ids. Exact name first,
@@ -427,8 +427,9 @@ export async function screenMag(opts: { limit?: number; redoRule?: boolean } = {
   for (const r of magRows()) {
     if (seen[String(r.row)] || !inScope(r) || r.site.startsWith('تعیین')) continue;
     const link = storeLink(r);
-    if (!link || link.products < MIN_PRODUCTS || NAV.test(r.title)) {
-      await client.hSet('mag:screen', String(r.row), `skip:${!link ? 'بدون دستهٔ فروشگاه' : NAV.test(r.title) ? 'فایل/فیلم' : `دسته کم‌کالا (${link.products})`}`);
+    // no store category: the model still judges it (the shop box falls back to the topic's category)
+    if ((link && link.products < MIN_PRODUCTS) || NAV.test(r.title)) {
+      await client.hSet('mag:screen', String(r.row), `skip:${NAV.test(r.title) ? 'فایل/فیلم' : `دسته کم‌کالا (${link?.products ?? 0})`}`);
       skippedRule++;
       continue;
     }
