@@ -350,8 +350,17 @@ test("mag: article split into body, FAQ and SEO lines; old-post overlap; pilot p
   assert.deepEqual(pick.map(r => r.row), [4]);
 });
 
-test("mag: banned search words softened in place, whole words only", async () => {
+test("mag: «ارزان‌ترین» softened, «بهترین» kept for people's questions", async () => {
   const { softenBanned } = await jiti.import("../src/lib/content/mag.ts");
-  assert.equal(softenBanned("بهترین برند و ارزان ترین مدل"), "مناسب‌ترین برند و مقرون‌به‌صرفه‌ترین مدل");
+  assert.equal(softenBanned("بهترین برند و ارزان ترین مدل"), "بهترین برند و مقرون‌به‌صرفه‌ترین مدل");
   assert.equal(softenBanned("امپریال"), "امپریال");
+});
+
+test("mag: main query and self-claims", async () => {
+  const { mainQuery, SELF_CLAIM } = await jiti.import("../src/lib/content/mag.ts");
+  assert.equal(mainQuery({ title: "عنوان بلند", q: ["صدای منبع اگزوز بلوچی پراید", "x"] }), "صدای منبع اگزوز بلوچی پراید");
+  assert.equal(mainQuery({ title: "عنوان", q: ["یک جست و جوی خیلی بلند با بیش از شش کلمه در آن", "کوتاه"] }), "کوتاه");
+  assert.equal(SELF_CLAIM.test("## بهترین مارک پمپ آب کدام است؟"), false);
+  assert.equal(SELF_CLAIM.test("کاروان صنعت بهترین انتخاب است"), true);
+  assert.equal(SELF_CLAIM.test("با بهترین قیمت"), true);
 });

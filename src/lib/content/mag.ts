@@ -23,11 +23,12 @@ import { wpGet, wpSend } from './wp';
 
 export interface MagRow { row: number; site: string; area: string; title: string; intent: string; shop: string[]; q: string[] }
 const K = { queue: 'mag:queue', state: 'mag:state', log: 'mag:log', lock: 'mag:lock', done: 'mag:done' };
-const FORBID = /(?<![\u0600-\u06FF])(بهترین|نمایندگی|نماینده رسمی|مجاز|اورجینال|ارزان[‌\s]?ترین|تخفیف|گارانتی|ضمانت|تضمین|تومان|ریال|فوری|همان روز)(?![\u0600-\u06FF])/;
-/** Words people search with that the text must not repeat: replaced in place (no new draft). Pure. */
+const FORBID = /(?<![\u0600-\u06FF])(نمایندگی|نماینده رسمی|مجاز|اورجینال|تخفیف|گارانتی|ضمانت|تضمین|تومان|ریال|فوری|همان روز)(?![\u0600-\u06FF])/;
+/** «بهترین» as the store's own claim (people's «بهترین … کدام است؟» is allowed as a heading or FAQ). */
+export const SELF_CLAIM = /(کاروان[^.\n]{0,40}بهترین|بهترین[‌\s](قیمت|فروشگاه|فروشنده|کیفیت[‌\s]بازار)|بهترین[‌\s]انتخاب[‌\s]برای[‌\s]شما)/;
+/** Words the text must not repeat: replaced in place (no new draft). Pure. */
 export function softenBanned(s: string): string {
   return s
-    .replace(/(?<![\u0600-\u06FF])بهترین(?![\u0600-\u06FF])/g, 'مناسب‌ترین')
     .replace(/(?<![\u0600-\u06FF])ارزان[‌\s]?ترین(?![\u0600-\u06FF])/g, 'مقرون‌به‌صرفه‌ترین')
     .replace(/(?<![\u0600-\u06FF])اورجینال(?![\u0600-\u06FF])/g, 'اصلی');
 }
@@ -38,19 +39,31 @@ export function magRows(): MagRow[] {
   return rowsCache;
 }
 
+/** The phrase the page is about: the first search (the sheet lists them by demand) unless it is long, else the title. Pure. */
+export function mainQuery(r: Pick<MagRow, 'q' | 'title'>): string {
+  const q = r.q.find(x => x.split(/\s+/).length <= 6) ?? r.q[0];
+  return (q ?? r.title).trim();
+}
+
 const SITE_TOPIC = (site: string) => site.replace(/^[\d۰-۹]+\.\s*سایت\s*/, '').replace(/\s*\(.*\)$/, '').trim() || 'عمومی';
 
 const WRITE_SYSTEM = `تو نویسندهٔ فنی «مجلهٔ کاروان صنعت» هستی (تجهیزات تأسیسات، صنعتی، خودرو، خانه و کشاورزی) و فارسی روان و دقیق با نیم‌فاصلهٔ درست می‌نویسی.
-قواعد:
-- مقالهٔ آموزشی و کاربردی بنویس، نه متن فروش. فقط دانش جاافتاده و مطمئن؛ هر جا مطمئن نیستی کلی بنویس و عدد، استاندارد یا مشخصهٔ دقیق نساز.
-- برند و مشخصه فقط از «داده‌های فروشگاه» که داده می‌شود یا برندهایی که در عنوان و جست‌وجوها آمده؛ برند دیگری نام نبر.
-- اگر جست‌وجوها «بهترین» یا «ارزان‌ترین» دارند، به‌جایش «معیارهای انتخاب» یا «مناسب‌ترین برای …» بنویس.
-- ممنوع: قیمت، تخفیف، موجودی، «بهترین»، «تضمین»، «گارانتی»، «نمایندگی»، «مجاز»، «رسمی»، «اورجینال»، «فوری» و هر ادعای مطلق.
-- ساختار: یک تیتر # در اول؛ مقدمهٔ ۲ تا ۳ جمله‌ای که همان اول جواب اصلی را می‌دهد؛ بخش‌ها با ## و زیربخش‌ها با ###؛ هر جا مقایسه یا مشخصات هست جدول Markdown؛ برای «how-to» و «fix» مراحل شماره‌دار و نکته‌های ایمنی.
-- در آخر «## سؤالات متداول» با ۴ تا ۶ سؤال: هر سؤال «### …» و پاسخ ۲ تا ۳ جمله‌ای زیرش.
+هدف: این صفحه باید برای همهٔ جست‌وجوهای داده‌شده در گوگل جواب باشد.
+قواعد ساختار (اجباری):
+- تیتر # و «عنوان سئو» با «عبارت اصلی» شروع شوند (همان عبارت یا شکل طبیعی آن).
+- مقدمهٔ ۲ تا ۳ جمله‌ای که در جملهٔ اول مستقیم جواب عبارت اصلی را می‌دهد.
+- هر جست‌وجو جای مشخص دارد: یا تیتر ## / ### با همان عبارت (یا عبارت‌های هم‌معنی کنار هم در یک تیتر)، یا یک سؤال متداول با همان عبارت. جست‌وجوهای سؤالی (چرا، چطور، چگونه، کجا، کدام، چیست، چیکار، چقدر) در «سؤالات متداول» یا به شکل تیتر سؤالی بیایند.
+- زیر هر تیتر، جملهٔ اول (حداکثر ۵۰ کلمه) مستقیم و کامل جواب همان تیتر است؛ توضیح بیشتر بعد از آن.
+- هر جا مقایسه یا مشخصات هست جدول Markdown؛ برای «how-to» و «fix» مراحل شماره‌دار و نکته‌های ایمنی.
+- در آخر «## سؤالات متداول» با ۴ تا ۸ سؤال: هر سؤال «### …» با عبارت جست‌وجو و پاسخ ۲ تا ۳ جمله‌ای زیرش.
 - پاراگراف‌ها کوتاه. بخش «نتیجه‌گیری» ننویس.
+قواعد محتوا:
+- آموزشی و کاربردی، نه متن فروش. فقط دانش جاافتاده و مطمئن؛ هر جا مطمئن نیستی کلی بنویس و عدد، استاندارد یا مشخصهٔ دقیق نساز.
+- برند و مشخصه فقط از «داده‌های فروشگاه» یا برندهایی که در عنوان و جست‌وجوها آمده؛ برند دیگری نام نبر.
+- «بهترین» فقط به‌عنوان سؤال کاربر (مثلاً «## بهترین مارک … کدام است؟») مجاز است و جوابش با معیار انتخاب و معرفی بی‌طرفانهٔ گزینه‌ها برای کاربردهای مختلف است، نه یک برند به‌عنوان «بهترین». هیچ‌وقت کاروان صنعت یا کالایش را «بهترین» نخوان.
+- ممنوع: قیمت، تخفیف، موجودی، «تضمین»، «گارانتی»، «نمایندگی»، «مجاز»، «رسمی»، «اورجینال»، «فوری» و هر ادعای مطلق.
 - در خط آخر، جدا از متن، این دو خط را بنویس:
-عنوان سئو: (حداکثر ۶۰ نویسه، با عبارت اصلی)
+عنوان سئو: (حداکثر ۶۰ نویسه، با عبارت اصلی شروع شود)
 توضیح متا: (۱۲۰ تا ۱۵۵ نویسه)`;
 
 const INTENT: Record<string, string> = {
@@ -120,7 +133,8 @@ export async function writeMag(r: MagRow, opts: { status?: 'draft' | 'publish'; 
         {
           role: 'user',
           content: `موضوع: «${r.title}» — نوع مقاله: ${INTENT[r.intent] ?? INTENT.other}. حدود ${target} کلمه.
-این جست‌وجوهای واقعی گوگل را پوشش بده؛ آن‌هایی که هم‌معنی‌اند را با هم جواب بده؛ هر گروه یا یک بخش ## / ### است یا یک سؤال متداول (عبارت را در تیتر بیاور اگر طبیعی است):
+عبارت اصلی: «${mainQuery(r)}»
+جست‌وجوهای واقعی گوگل (هرکدام تیتر خودش یا یک سؤال متداول با همان عبارت؛ هم‌معنی‌ها کنار هم):
 ${r.q.slice(0, 25).map(q => `- ${q}`).join('\n')}
 ${store ? `\n${store}\n` : ''}`,
         },
@@ -136,10 +150,13 @@ ${store ? `\n${store}\n` : ''}`,
   const all = [parts.title, parts.body, parts.faq.map(f => `${f.q} ${f.a}`).join(' '), parts.seoTitle, parts.seoDesc].join('\n');
   const bad = all.match(FORBID)?.[0];
   if (bad) issues.push(`کلمهٔ ممنوع: ${bad}`);
+  const claim = all.match(SELF_CLAIM)?.[0];
+  if (claim) issues.push(`ادعای «بهترین»: ${claim}`);
   const linked = linkPost(markdownToSafeHtml(parts.body), parts.title);
   const html = `<!-- negaresh:mag row=${r.row} -->\n${dropBox(linked.html)}`;
   const topic = await topicId(SITE_TOPIC(r.site));
   const seoTitle = parts.seoTitle || parts.title.slice(0, 60);
+
   const status = issues.length ? 'draft' : opts.status ?? 'draft';
   const body: Record<string, unknown> = {
     title: parts.title,
@@ -149,7 +166,7 @@ ${store ? `\n${store}\n` : ''}`,
     meta: {
       rank_math_title: seoTitle,
       rank_math_description: parts.seoDesc,
-      rank_math_focus_keyword: (r.q[0] ?? parts.title).slice(0, 80),
+      rank_math_focus_keyword: mainQuery(r).slice(0, 80),
       cs_mag_faq: parts.faq, // the store registers it as an array of {q, a} objects
       ...(cat?.slug ? { cs_mag_shop_cat: cat.slug } : {}),
     },
@@ -295,4 +312,15 @@ async function runMag() {
     flag.running = false;
     await client.del(K.lock).catch(() => undefined);
   }
+}
+
+/** Move cs_mag posts to WordPress's trash (not a permanent delete; restorable from the trash). */
+export async function trashMag(ids: number[]) {
+  const out: Array<{ id: number; ok: boolean; error?: string }> = [];
+  for (const id of ids) {
+    // WordPress REST method override; without force=true a DELETE moves the post to the trash
+    const r = await wpSend<unknown>(`/wp-json/wp/v2/cs_mag/${id}?_method=DELETE`, {});
+    out.push({ id, ok: r.status === 200, ...(r.status === 200 ? {} : { error: `${r.status} ${r.error ?? ''}` }) });
+  }
+  return out;
 }
