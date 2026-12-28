@@ -7,7 +7,7 @@
  */
 import { requireApiKey } from '@/lib/api/auth';
 import { kv } from '@/lib/content/store';
-import { inScope, magRows, storeCategory, magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
+import { fillShopCats, inScope, magRows, storeCategory, magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -57,6 +57,7 @@ export async function POST(request: Request) {
         .catch(async e => (await kv())?.set('mag:screen:last', JSON.stringify({ at: new Date().toISOString(), error: String(e) })));
       return Response.json({ ok: true, started: true });
     }
+    if (b.action === 'fill-shop') return Response.json({ ok: true, results: await fillShopCats() });
     if (b.action === 'slug') {
       const list = Array.isArray(b.ids) ? (b.ids as Array<{ id?: unknown; slug?: unknown }>).filter(x => Number(x?.id) > 0 && typeof x?.slug === 'string').slice(0, 30) : [];
       const results = [];

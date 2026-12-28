@@ -476,3 +476,27 @@ export async function setMagSlug(id: number, slug: string) {
   const r = await wpSend<{ link: string }>(`/wp-json/wp/v2/cs_mag/${id}`, { slug: magSlug(slug) });
   return { id, ok: r.status === 200, link: r.data?.link, ...(r.status === 200 ? {} : { error: `${r.status} ${r.error ?? ''}` }) };
 }
+
+/** cs_mag posts without a store category for the shop box: the row is read from the article's marker comment. */
+export async function fillShopCats() {
+  const out: Array<{ id: number; row?: number; cat?: string; ok: boolean }> = [];
+  const byRow = new Map(magRows().map(r => [r.row, r]));
+  for (let page = 1; page <= 20; page++) {
+    const r = await wpGet<Array<{ id: number; content: { raw?: string }; meta?: { cs_mag_shop_cat?: string } }>>(`/wp-json/wp/v2/cs_mag?status=publish,draft&per_page=100&page=${page}&context=edit&_fields=id,content,meta`);
+    if (r.status !== 200 || !Array.isArray(r.data)) break;
+    for (const p of r.data) {
+      if (p.meta?.cs_mag_shop_cat) continue;
+      const row = Number(/negaresh:mag row=(\d+)/.exec(p.content.raw ?? '')?.[1] ?? 0);
+      const src = byRow.get(row);
+      const cat = src ? storeCategory(src) : null;
+      if (!cat?.slug) {
+        out.push({ id: p.id, row, ok: false });
+        continue;
+      }
+      const w = await wpSend(`/wp-json/wp/v2/cs_mag/${p.id}`, { meta: { cs_mag_shop_cat: cat.slug } });
+      out.push({ id: p.id, row, cat: cat.name, ok: w.status === 200 });
+    }
+    if (r.data.length < 100) break;
+  }
+  return out;
+}
