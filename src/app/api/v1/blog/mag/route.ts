@@ -7,7 +7,7 @@
  */
 import { requireApiKey } from '@/lib/api/auth';
 import { kv } from '@/lib/content/store';
-import { magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
+import { inScope, magRows, storeCategory, magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,6 +16,21 @@ export const maxDuration = 300;
 export async function GET(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
+  if (new URL(request.url).searchParams.get('screen') === 'sheet') {
+    // the review sheet: every sheet row with its verdict, reason and the store category it was matched to
+    const all = (await (await kv())?.hGetAll('mag:screen')) ?? {};
+    const clean = (x: string) => x.replace(/[\t\n\r]+/g, ' ');
+    const head = ['ردیف شیت', 'سایت', 'حوزه', 'عنوان', 'نیت', 'صفحهٔ فروشگاه (شیت)', 'دستهٔ پیداشده در سایت', 'کالای دسته', 'نتیجه', 'دلیل'];
+    const lines = [head.join('\t')];
+    for (const r of magRows()) {
+      const v = all[String(r.row)];
+      const c = storeCategory(r);
+      const verdict = !inScope(r) ? 'کنار (سبک زندگی/سلامت)' : v === 'keep' ? 'نوشته می‌شود' : v ? 'رد' : 'بررسی نشده';
+      const reason = v && v !== 'keep' ? v.replace(/^skip:/, '') : '';
+      lines.push([r.row, r.site, r.area, r.title, r.intent, r.shop.join(' | '), c?.name ?? '', c?.products ?? '', verdict, reason].map(x => clean(String(x))).join('\t'));
+    }
+    return new Response(lines.join('\n'), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  }
   if (new URL(request.url).searchParams.get('screen') === 'all') {
     // every verdict, one per line: «row<TAB>keep» or «row<TAB>skip:reason» (for the review sheet)
     const all = (await (await kv())?.hGetAll('mag:screen')) ?? {};
