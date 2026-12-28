@@ -364,3 +364,19 @@ test("mag: main query and self-claims", async () => {
   assert.equal(SELF_CLAIM.test("کاروان صنعت بهترین انتخاب است"), true);
   assert.equal(SELF_CLAIM.test("با بهترین قیمت"), true);
 });
+
+test("mag: «مجاز/فوری» free in the technical sense, banned next to selling words", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../src/lib/content/mag.ts", import.meta.url), "utf8");
+  const m = src.match(/const FORBID = (\/.*\/);/);
+  const FORBID = eval(m[1]);
+  assert.equal(FORBID.test("ولتاژ مجاز موتور"), false);
+  assert.equal(FORBID.test("اقدام فوری در صورت نشتی"), false);
+  assert.equal(FORBID.test("فروشنده مجاز"), true);
+  assert.equal(FORBID.test("ارسال فوری"), true);
+  assert.equal(FORBID.test("تخفیف ویژه"), true);
+});
+
+test("mag: navigational and file/video searches are dropped", async () => {
+  const { usableSearches } = await jiti.import("../src/lib/content/mag.ts");
+  assert.deepEqual(usableSearches(["مراقبت از موی فر", "مراقبت از موی فر نی نی سایت", "فیلم آموزش نصب آیفون", "دانلود فاکتور فروش", "reset dvr dahua 16 canales", "ریست dvr داهوا"]), ["مراقبت از موی فر", "ریست dvr داهوا"]);
+});

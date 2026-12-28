@@ -23,7 +23,7 @@ import { wpGet, wpSend } from './wp';
 
 export interface MagRow { row: number; site: string; area: string; title: string; intent: string; shop: string[]; q: string[] }
 const K = { queue: 'mag:queue', state: 'mag:state', log: 'mag:log', lock: 'mag:lock', done: 'mag:done' };
-const FORBID = /(?<![\u0600-\u06FF])(نمایندگی|نماینده رسمی|مجاز|اورجینال|تخفیف|گارانتی|ضمانت|تضمین|تومان|ریال|فوری|همان روز)(?![\u0600-\u06FF])/;
+const FORBID = /(?<![\u0600-\u06FF])(نمایندگی|نماینده رسمی|اورجینال|تخفیف|گارانتی|ضمانت|تضمین|تومان|ریال|همان روز|(?:نمایندگی|فروش(?:نده|گاه)?|عامل|ارسال|تحویل|پیک|خرید)[‌\s]+(?:مجاز|فوری))(?![\u0600-\u06FF])/;
 /** «بهترین» as the store's own claim (people's «بهترین … کدام است؟» is allowed as a heading or FAQ). */
 export const SELF_CLAIM = /(کاروان[^.\n]{0,40}بهترین|بهترین[‌\s](قیمت|فروشگاه|فروشنده|کیفیت[‌\s]بازار)|بهترین[‌\s]انتخاب[‌\s]برای[‌\s]شما)/;
 /** Words the text must not repeat: replaced in place (no new draft). Pure. */
@@ -41,8 +41,14 @@ export function magRows(): MagRow[] {
 
 /** The phrase the page is about: the first search (the sheet lists them by demand) unless it is long, else the title. Pure. */
 export function mainQuery(r: Pick<MagRow, 'q' | 'title'>): string {
-  const q = r.q.find(x => x.split(/\s+/).length <= 6) ?? r.q[0];
+  const q = usableSearches(r.q).find(x => x.split(/\s+/).length <= 6) ?? usableSearches(r.q)[0];
   return (q ?? r.title).trim();
+}
+
+/** Searches the page cannot or should not answer: other sites' names, videos, files, downloads. Pure. */
+const NAV = /(نی[‌\s]?نی[‌\s]?سایت|دیجی[‌\s]?کالا|آپارات|ترب|باسلام|دیوار|ویکی[‌\s]?پدیا|دانلود|فایل[‌\s]?صوتی|فیلم|ویدیو|ویدئو|\bpdf\b|\bapk\b|canales)/i;
+export function usableSearches(q: string[]): string[] {
+  return q.filter(x => !NAV.test(x));
 }
 
 const SITE_TOPIC = (site: string) => site.replace(/^[\d۰-۹]+\.\s*سایت\s*/, '').replace(/\s*\(.*\)$/, '').trim() || 'عمومی';
@@ -52,7 +58,10 @@ const WRITE_SYSTEM = `تو نویسندهٔ فنی «مجلهٔ کاروان ص�
 قواعد ساختار (اجباری):
 - تیتر # و «عنوان سئو» با «عبارت اصلی» شروع شوند (همان عبارت یا شکل طبیعی آن).
 - مقدمهٔ ۲ تا ۳ جمله‌ای که در جملهٔ اول مستقیم جواب عبارت اصلی را می‌دهد.
-- هر جست‌وجو جای مشخص دارد: یا تیتر ## / ### با همان عبارت (یا عبارت‌های هم‌معنی کنار هم در یک تیتر)، یا یک سؤال متداول با همان عبارت. جست‌وجوهای سؤالی (چرا، چطور، چگونه، کجا، کدام، چیست، چیکار، چقدر) در «سؤالات متداول» یا به شکل تیتر سؤالی بیایند.
+- جست‌وجوها را اول گروه کن: عبارت‌هایی که فقط در جمع/مفرد، ترتیب کلمه، «ی/ها»، نوشتار (موی/موهای، درب بازکن/دربازکن) یا یک جزء کوچک (۱ یا ۲ طبقه، ۴ یا ۶ سیم، مدل خودرو) فرق دارند یک گروه‌اند.
+- هر گروه یک تیتر ## طبیعی و خوانا دارد (یک جملهٔ فارسی، نه فهرست عبارت‌ها). گونه‌های گروه در متن همان بخش، یک جدول یا تیترهای ### می‌آیند. حداکثر ۱۰ تیتر ##.
+- تیتر هرگز فهرست عبارت با «/» یا تکرار یک عبارت با «و» نیست (غلط: «فاکتور فروش خام اکسل و فاکتور فروش اکسل خام»؛ درست: «فاکتور فروش خام در اکسل»).
+- جست‌وجوهای سؤالی (چرا، چطور، چگونه، کجا، کدام، چیست، چیکار، چقدر) تیتر سؤالی یا سؤال متداول می‌شوند.
 - زیر هر تیتر، جملهٔ اول (حداکثر ۵۰ کلمه) مستقیم و کامل جواب همان تیتر است؛ توضیح بیشتر بعد از آن.
 - هر جا مقایسه یا مشخصات هست جدول Markdown؛ برای «how-to» و «fix» مراحل شماره‌دار و نکته‌های ایمنی.
 - در آخر «## سؤالات متداول» با ۴ تا ۸ سؤال: هر سؤال «### …» با عبارت جست‌وجو و پاسخ ۲ تا ۳ جمله‌ای زیرش.
@@ -61,7 +70,7 @@ const WRITE_SYSTEM = `تو نویسندهٔ فنی «مجلهٔ کاروان ص�
 - آموزشی و کاربردی، نه متن فروش. فقط دانش جاافتاده و مطمئن؛ هر جا مطمئن نیستی کلی بنویس و عدد، استاندارد یا مشخصهٔ دقیق نساز.
 - برند و مشخصه فقط از «داده‌های فروشگاه» یا برندهایی که در عنوان و جست‌وجوها آمده؛ برند دیگری نام نبر.
 - «بهترین» فقط به‌عنوان سؤال کاربر (مثلاً «## بهترین مارک … کدام است؟») مجاز است و جوابش با معیار انتخاب و معرفی بی‌طرفانهٔ گزینه‌ها برای کاربردهای مختلف است، نه یک برند به‌عنوان «بهترین». هیچ‌وقت کاروان صنعت یا کالایش را «بهترین» نخوان.
-- ممنوع: قیمت، تخفیف، موجودی، «تضمین»، «گارانتی»، «نمایندگی»، «مجاز»، «رسمی»، «اورجینال»، «فوری» و هر ادعای مطلق.
+- ممنوع: قیمت، تخفیف، موجودی، «تضمین»، «گارانتی»، «نمایندگی»، «رسمی»، «اورجینال» و هر ادعای مطلق. «مجاز» و «فوری» فقط در معنی فنی (ولتاژ مجاز، فشار مجاز، اقدام فوری در خطر)؛ هرگز «فروشندهٔ مجاز»، «ارسال فوری» و مانند آن.
 - در خط آخر، جدا از متن، این دو خط را بنویس:
 عنوان سئو: (حداکثر ۶۰ نویسه، با عبارت اصلی شروع شود)
 توضیح متا: (۱۲۰ تا ۱۵۵ نویسه)`;
@@ -101,6 +110,15 @@ export function splitArticle(md: string) {
 /** Remove the related-products box that linkPost adds (the template has its own). Pure. */
 const dropBox = (html: string) => html.replace(/\n*<!-- negaresh:related -->[\s\S]*?<!-- \/negaresh:related -->/g, '');
 
+let editorId: number | null | undefined;
+/** WordPress user «negaresh» (تحریریه کاروان صنعت): articles are saved under it whatever account Negaresh signs in with. */
+async function editor(): Promise<number | null> {
+  if (editorId !== undefined) return editorId;
+  const r = await wpGet<Array<{ id: number; slug: string }>>(`/wp-json/wp/v2/users?search=negaresh&context=edit&_fields=id,slug`);
+  editorId = (r.data ?? []).find(u => u.slug === 'negaresh')?.id ?? null;
+  return editorId;
+}
+
 const topicIds = new Map<string, number>();
 async function topicId(name: string): Promise<number | undefined> {
   if (topicIds.has(name)) return topicIds.get(name);
@@ -135,7 +153,7 @@ export async function writeMag(r: MagRow, opts: { status?: 'draft' | 'publish'; 
           content: `موضوع: «${r.title}» — نوع مقاله: ${INTENT[r.intent] ?? INTENT.other}. حدود ${target} کلمه.
 عبارت اصلی: «${mainQuery(r)}»
 جست‌وجوهای واقعی گوگل (هرکدام تیتر خودش یا یک سؤال متداول با همان عبارت؛ هم‌معنی‌ها کنار هم):
-${r.q.slice(0, 25).map(q => `- ${q}`).join('\n')}
+${usableSearches(r.q).slice(0, 25).map(q => `- ${q}`).join('\n')}
 ${store ? `\n${store}\n` : ''}`,
         },
       ],
@@ -158,11 +176,13 @@ ${store ? `\n${store}\n` : ''}`,
   const seoTitle = parts.seoTitle || parts.title.slice(0, 60);
 
   const status = issues.length ? 'draft' : opts.status ?? 'draft';
+  const author = await editor();
   const body: Record<string, unknown> = {
     title: parts.title,
     content: html,
     status,
     ...(topic ? { mag_topic: [topic] } : {}),
+    ...(author ? { author } : {}),
     meta: {
       rank_math_title: seoTitle,
       rank_math_description: parts.seoDesc,
@@ -205,7 +225,7 @@ export function pickPilot(rows: MagRow[], old: string[], perSite = 2, done: Set<
   const oldT = old.map(tokens);
   const bySite = new Map<string, MagRow[]>();
   for (const r of rows) {
-    if (done.has(r.row) || !r.shop.length || r.site.startsWith('تعیین')) continue;
+    if (done.has(r.row) || !r.shop.length || r.site.startsWith('تعیین') || NAV.test(r.title)) continue;
     const rt = tokens(r.title);
     if (oldT.some(t => share(t, rt) >= 0.6)) continue;
     bySite.set(r.site, [...(bySite.get(r.site) ?? []), r]);
