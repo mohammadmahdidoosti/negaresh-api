@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     }
     if (b.action === 'screen') {
       // long (one model call per 60 topics): runs in the background, the summary lands in mag:screen:last
-      void screenMag({ limit: typeof b.limit === 'number' ? b.limit : undefined })
+      void screenMag({ limit: typeof b.limit === 'number' ? b.limit : undefined, redoRule: (b as { redoRule?: boolean }).redoRule === true })
         .then(async r => (await kv())?.set('mag:screen:last', JSON.stringify({ at: new Date().toISOString(), ...r })))
         .catch(async e => (await kv())?.set('mag:screen:last', JSON.stringify({ at: new Date().toISOString(), error: String(e) })));
       return Response.json({ ok: true, started: true });

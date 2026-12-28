@@ -17,7 +17,7 @@ import { usageSummary } from '@/lib/usage-ledger';
 import { linkPost } from './blog';
 import { DEFAULT_DRAFT_MODEL } from './pipeline';
 import { fetchProductData } from './site';
-import { allKnownBrands, findCategory, norm } from './taxonomy';
+import { allKnownBrands, findCategory, findCategoryByName, norm, searchCategories, type Category } from './taxonomy';
 import { kv } from './store';
 import { wpGet, wpSend } from './wp';
 
@@ -146,7 +146,7 @@ async function topicId(name: string): Promise<number | undefined> {
 }
 
 export async function writeMag(r: MagRow, opts: { status?: 'draft' | 'publish'; ctx?: ReturnType<typeof createExecutionContext> } = {}) {
-  const cat = r.shop.map(s => findCategory(s)).find(Boolean);
+  const cat = storeCategory(r);
   let store = '';
   if (cat?.slug) {
     const data = await fetchProductData(cat.slug, allKnownBrands()).catch(() => null);
@@ -387,19 +387,40 @@ export async function setMagStatus(ids: number[], status: 'publish' | 'draft') {
 
 /**
  * Screening before writing (owner, 28 Dec 2026): a topic is written only when it can bring a buyer to the store —
- * its store category has at least MIN_PRODUCTS products and the model judges the searcher a likely buyer or user of
+ * its store category has at least MIN_PRODUCTS (5) products and the model judges the searcher a likely buyer or user of
  * such goods (not homework, entertainment or a test). Verdicts in Redis hash mag:screen (row → keep|skip:reason).
  */
-const MIN_PRODUCTS = 20;
+const MIN_PRODUCTS = 5;
+/**
+ * The store category a sheet row points to. The sheet's «صفحهٔ فروشگاه» holds names («منبع اگزوز بلوچی»,
+ * «برف پاک کن | کوییک | عقب»), never ids: numbers like «405» are car models, not taxonomy ids. Exact name first,
+ * else the categories whose name contains the term (the biggest wins); the first term, then the first two together.
+ */
+export function storeCategory(r: Pick<MagRow, 'shop'>): Category | null {
+  const terms = r.shop.map(x => x.trim()).filter(x => x.length >= 3 && !/^[\d۰-۹\s.\-]+$/.test(x));
+  // the other terms only narrow the first («لنت ترمز | X50»); alone they are models or brands («اروند», «تیبا»)
+  const tries = [terms.slice(0, 2).join(' '), terms[0]].filter((x, i, a) => x && a.indexOf(x) === i);
+  for (const t of tries) {
+    const exact = findCategoryByName(t);
+    if (exact && exact.products > 0) return exact;
+    const near = searchCategories(t, { hasProducts: true, limit: 5 })[0];
+    if (near) return near;
+  }
+  return null;
+}
 export function storeLink(r: MagRow): { name: string; products: number } | null {
-  const cats = r.shop.map(x => findCategory(x)).filter((c): c is NonNullable<ReturnType<typeof findCategory>> => !!c);
-  const best = cats.sort((a, b) => b.products - a.products)[0];
-  return best ? { name: best.name, products: best.products } : null;
+  const c = storeCategory(r);
+  return c ? { name: c.name, products: c.products } : null;
 }
 
-export async function screenMag(opts: { limit?: number } = {}) {
+export async function screenMag(opts: { limit?: number; redoRule?: boolean } = {}) {
   const client = await kv();
   if (!client) throw new Error('Redis در دسترس نیست.');
+  if (opts.redoRule) {
+    const prev = await client.hGetAll('mag:screen');
+    const ruled = Object.entries(prev).filter(([, v]) => /^skip:(بدون دستهٔ فروشگاه|دسته کم‌کالا)/.test(v)).map(([k]) => k);
+    for (let i = 0; i < ruled.length; i += 500) await client.hDel('mag:screen', ruled.slice(i, i + 500));
+  }
   const seen = await client.hGetAll('mag:screen');
   const todo: MagRow[] = [];
   let skippedRule = 0;
@@ -416,8 +437,9 @@ export async function screenMag(opts: { limit?: number } = {}) {
   const batch = todo.slice(0, opts.limit ?? 4000);
   let kept = 0;
   let skipped = 0;
-  for (let i = 0; i < batch.length; i += 60) {
-    const part = batch.slice(i, i + 60);
+  const parts: MagRow[][] = [];
+  for (let i = 0; i < batch.length; i += 60) parts.push(batch.slice(i, i + 60));
+  const one = async (part: MagRow[]) => {
     const list = part.map((r, j) => `${j + 1}. ${r.title} — دستهٔ فروشگاه: ${storeLink(r)?.name ?? '-'}`).join('\n');
     const ans = await generateText(
       [
@@ -439,7 +461,12 @@ export async function screenMag(opts: { limit?: number } = {}) {
       if (v === 'keep') kept++;
       else skipped++;
     }
-  }
+  };
+  // six model calls at a time
+  let next = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (next < parts.length) await one(parts[next++]);
+  }));
   const all = await client.hGetAll('mag:screen');
   const keepTotal = Object.values(all).filter(v => v === 'keep').length;
   return { screened: batch.length, kept, skipped, skippedRule, remaining: Math.max(0, todo.length - batch.length), totalKeep: keepTotal, totalScreened: Object.keys(all).length };

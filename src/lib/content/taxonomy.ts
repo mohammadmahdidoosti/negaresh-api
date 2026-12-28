@@ -175,6 +175,11 @@ export function findCategory(ref: string): Category | undefined {
   return byName?.sort((a, b) => b.products - a.products)[0];
 }
 
+/** Exact category name only (no id or slug lookup). */
+export function findCategoryByName(name: string): Category | undefined {
+  return load().byName.get(norm(name.trim()))?.sort((a, b) => b.products - a.products)[0];
+}
+
 export function getCategory(id: string): Category | undefined {
   return load().byId.get(id);
 }
