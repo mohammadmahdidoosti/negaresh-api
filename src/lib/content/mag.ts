@@ -221,32 +221,46 @@ function share(x: Set<string>, y: Set<string>): number {
 }
 
 /** Pilot pick: per site the rows with the most searches and a store category, not repeating an old post. */
-export function pickPilot(rows: MagRow[], old: string[], perSite = 2, done: Set<number> = new Set()): MagRow[] {
+/** Topics kept out for now (owner, 28 Dec 2026): lifestyle site and health/beauty areas. */
+export const OUT_OF_SCOPE = { sites: /خانه، خوراک و سبک زندگی/, areas: /پزشکی و سلامت|آرایشی و بهداشتی/ };
+export function inScope(r: Pick<MagRow, 'site' | 'area'>): boolean {
+  return !OUT_OF_SCOPE.sites.test(r.site) && !OUT_OF_SCOPE.areas.test(r.area);
+}
+
+export function pickPilot(rows: MagRow[], old: string[], perSite = 2, done: Set<number> = new Set(), limit = 20): MagRow[] {
   const oldT = old.map(tokens);
   const bySite = new Map<string, MagRow[]>();
   for (const r of rows) {
-    if (done.has(r.row) || !r.shop.length || r.site.startsWith('تعیین') || NAV.test(r.title)) continue;
+    if (done.has(r.row) || !r.shop.length || r.site.startsWith('تعیین') || NAV.test(r.title) || !inScope(r)) continue;
     const rt = tokens(r.title);
     if (oldT.some(t => share(t, rt) >= 0.6)) continue;
     bySite.set(r.site, [...(bySite.get(r.site) ?? []), r]);
   }
+  const chosen: MagRow[][] = [];
   const out: MagRow[] = [];
   for (const list of bySite.values()) {
+    const mine: MagRow[] = [];
     const intents = new Set<string>();
     for (const r of [...list].sort((a, b) => b.q.length - a.q.length)) {
-      if (out.filter(x => x.site === r.site).length >= perSite) break;
+      if (mine.length >= perSite) break;
       if (intents.has(r.intent)) continue; // different kinds of article per site
+      if ([...out, ...mine].some(x => overlap(x.title, r.title) >= 0.5)) continue; // two of ours on one search
       intents.add(r.intent);
-      out.push(r);
+      mine.push(r);
     }
+    chosen.push(mine);
+    out.push(...mine);
   }
-  return out;
+  // round-robin over sites, so a limit keeps every site in
+  const robin: MagRow[] = [];
+  for (let i = 0; robin.length < out.length; i++) for (const mine of chosen) if (mine[i]) robin.push(mine[i]);
+  return robin.slice(0, limit);
 }
 
 const g = globalThis as { __negareshMag?: { running: boolean } };
 const flag = (g.__negareshMag ??= { running: false });
 
-export async function startMag(opts: { rows?: number[]; pilot?: number; status?: 'draft' | 'publish'; concurrency?: number; maxUsd?: number; label?: string }) {
+export async function startMag(opts: { rows?: number[]; pilot?: number; limit?: number; status?: 'draft' | 'publish'; concurrency?: number; maxUsd?: number; label?: string }) {
   const client = await kv();
   if (!client) throw new Error('Redis در دسترس نیست.');
   const st = await client.get(K.state);
@@ -258,7 +272,7 @@ export async function startMag(opts: { rows?: number[]; pilot?: number; status?:
     const want = new Set(opts.rows);
     pick = all.filter(r => want.has(r.row));
   } else {
-    pick = pickPilot(all, await oldPostTitles(), opts.pilot ?? 2, done);
+    pick = pickPilot(all, await oldPostTitles(), opts.pilot ?? 2, done, opts.limit ?? 20);
   }
   await client.del([K.queue, K.log]);
   if (pick.length) await client.rPush(K.queue, pick.map(r => JSON.stringify(r)));

@@ -380,3 +380,11 @@ test("mag: navigational and file/video searches are dropped", async () => {
   const { usableSearches } = await jiti.import("../src/lib/content/mag.ts");
   assert.deepEqual(usableSearches(["مراقبت از موی فر", "مراقبت از موی فر نی نی سایت", "فیلم آموزش نصب آیفون", "دانلود فاکتور فروش", "reset dvr dahua 16 canales", "ریست dvr داهوا"]), ["مراقبت از موی فر", "ریست dvr داهوا"]);
 });
+
+test("mag: lifestyle and health topics out of scope", async () => {
+  const { inScope } = await jiti.import("../src/lib/content/mag.ts");
+  assert.equal(inScope({ site: "۷. سایت خانه، خوراک و سبک زندگی", area: "مواد غذایی و نوشیدنی" }), false);
+  assert.equal(inScope({ site: "۹. سایت سلامت، آزمایشگاه و ایمنی", area: "پزشکی و سلامت" }), false);
+  assert.equal(inScope({ site: "۹. سایت سلامت، آزمایشگاه و ایمنی", area: "اطفا و اعلام حریق" }), true);
+  assert.equal(inScope({ site: "۴. سایت تاسیسات و ساختمان", area: "شیرآلات" }), true);
+});
