@@ -2,9 +2,12 @@
  * Blog subdomain articles (cs_mag). GET: run status. POST { pilot?: perSite, rows?: [sheet rows], status?: "draft"|"publish",
  * concurrency?, maxUsd?, label? } — writes the articles in the background (drafts unless status "publish").
  * POST { action: "trash", ids } — moves those cs_mag posts to WordPress's trash (restorable).
+ * POST { action: "publish" | "unpublish", ids } — status of those posts.
+ * POST { action: "screen", limit? } — decide, before writing, which sheet rows can bring a buyer (mag:screen).
  */
 import { requireApiKey } from '@/lib/api/auth';
-import { magStatus, startMag, trashMag } from '@/lib/content/mag';
+import { kv } from '@/lib/content/store';
+import { magStatus, screenMag, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,7 +16,8 @@ export const maxDuration = 300;
 export async function GET(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
-  return Response.json({ ok: true, ...(await magStatus()) }, { headers: { 'Cache-Control': 'no-store' } });
+  const screen = await (await kv())?.get('mag:screen:last');
+  return Response.json({ ok: true, ...(await magStatus()), screen: screen ? JSON.parse(screen) : null }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(request: Request) {
@@ -21,6 +25,17 @@ export async function POST(request: Request) {
   if (denied) return denied;
   const b = (await request.json().catch(() => ({}))) as { action?: string; ids?: unknown; pilot?: number; limit?: number; rows?: unknown; status?: string; concurrency?: number; maxUsd?: number; label?: string };
   try {
+    if (b.action === 'publish' || b.action === 'unpublish') {
+      const ids = Array.isArray(b.ids) ? b.ids.map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 50) : [];
+      return Response.json({ ok: true, results: await setMagStatus(ids, b.action === 'publish' ? 'publish' : 'draft') });
+    }
+    if (b.action === 'screen') {
+      // long (one model call per 60 topics): runs in the background, the summary lands in mag:screen:last
+      void screenMag({ limit: typeof b.limit === 'number' ? b.limit : undefined })
+        .then(async r => (await kv())?.set('mag:screen:last', JSON.stringify({ at: new Date().toISOString(), ...r })))
+        .catch(async e => (await kv())?.set('mag:screen:last', JSON.stringify({ at: new Date().toISOString(), error: String(e) })));
+      return Response.json({ ok: true, started: true });
+    }
     if (b.action === 'trash') {
       const ids = Array.isArray(b.ids) ? b.ids.map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 100) : [];
       return Response.json({ ok: true, results: await trashMag(ids) });

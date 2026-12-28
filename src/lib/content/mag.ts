@@ -227,11 +227,11 @@ export function inScope(r: Pick<MagRow, 'site' | 'area'>): boolean {
   return !OUT_OF_SCOPE.sites.test(r.site) && !OUT_OF_SCOPE.areas.test(r.area);
 }
 
-export function pickPilot(rows: MagRow[], old: string[], perSite = 2, done: Set<number> = new Set(), limit = 20): MagRow[] {
+export function pickPilot(rows: MagRow[], old: string[], perSite = 2, done: Set<number> = new Set(), limit = 20, keep?: Set<number>): MagRow[] {
   const oldT = old.map(tokens);
   const bySite = new Map<string, MagRow[]>();
   for (const r of rows) {
-    if (done.has(r.row) || !r.shop.length || r.site.startsWith('تعیین') || NAV.test(r.title) || !inScope(r)) continue;
+    if (done.has(r.row) || !r.shop.length || r.site.startsWith('تعیین') || NAV.test(r.title) || !inScope(r) || (keep && !keep.has(r.row))) continue;
     const rt = tokens(r.title);
     if (oldT.some(t => share(t, rt) >= 0.6)) continue;
     bySite.set(r.site, [...(bySite.get(r.site) ?? []), r]);
@@ -272,7 +272,9 @@ export async function startMag(opts: { rows?: number[]; pilot?: number; limit?: 
     const want = new Set(opts.rows);
     pick = all.filter(r => want.has(r.row));
   } else {
-    pick = pickPilot(all, await oldPostTitles(), opts.pilot ?? 2, done, opts.limit ?? 20);
+    const screen = await client.hGetAll('mag:screen');
+    const keep = Object.keys(screen).length ? new Set(Object.entries(screen).filter(([, v]) => v === 'keep').map(([k]) => Number(k))) : undefined;
+    pick = pickPilot(all, await oldPostTitles(), opts.pilot ?? 2, done, opts.limit ?? 20, keep);
   }
   await client.del([K.queue, K.log]);
   if (pick.length) await client.rPush(K.queue, pick.map(r => JSON.stringify(r)));
@@ -357,4 +359,74 @@ export async function trashMag(ids: number[]) {
     out.push({ id, ok: r.status === 200, ...(r.status === 200 ? {} : { error: `${r.status} ${r.error ?? ''}` }) });
   }
   return out;
+}
+
+/** Publish (or unpublish) cs_mag posts by id. */
+export async function setMagStatus(ids: number[], status: 'publish' | 'draft') {
+  const out: Array<{ id: number; ok: boolean; link?: string; error?: string }> = [];
+  for (const id of ids) {
+    const r = await wpSend<{ id: number; link: string; status: string }>(`/wp-json/wp/v2/cs_mag/${id}`, { status });
+    out.push({ id, ok: r.status === 200 && r.data?.status === status, ...(r.data?.link ? { link: r.data.link } : {}), ...(r.status === 200 ? {} : { error: `${r.status} ${r.error ?? ''}` }) });
+  }
+  return out;
+}
+
+/**
+ * Screening before writing (owner, 28 Dec 2026): a topic is written only when it can bring a buyer to the store —
+ * its store category has at least MIN_PRODUCTS products and the model judges the searcher a likely buyer or user of
+ * such goods (not homework, entertainment or a test). Verdicts in Redis hash mag:screen (row → keep|skip:reason).
+ */
+const MIN_PRODUCTS = 20;
+export function storeLink(r: MagRow): { name: string; products: number } | null {
+  const cats = r.shop.map(x => findCategory(x)).filter((c): c is NonNullable<ReturnType<typeof findCategory>> => !!c);
+  const best = cats.sort((a, b) => b.products - a.products)[0];
+  return best ? { name: best.name, products: best.products } : null;
+}
+
+export async function screenMag(opts: { limit?: number } = {}) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  const seen = await client.hGetAll('mag:screen');
+  const todo: MagRow[] = [];
+  let skippedRule = 0;
+  for (const r of magRows()) {
+    if (seen[String(r.row)] || !inScope(r) || r.site.startsWith('تعیین')) continue;
+    const link = storeLink(r);
+    if (!link || link.products < MIN_PRODUCTS || NAV.test(r.title)) {
+      await client.hSet('mag:screen', String(r.row), `skip:${!link ? 'بدون دستهٔ فروشگاه' : NAV.test(r.title) ? 'فایل/فیلم' : `دسته کم‌کالا (${link.products})`}`);
+      skippedRule++;
+      continue;
+    }
+    todo.push(r);
+  }
+  const batch = todo.slice(0, opts.limit ?? 4000);
+  let kept = 0;
+  let skipped = 0;
+  for (let i = 0; i < batch.length; i += 60) {
+    const part = batch.slice(i, i + 60);
+    const list = part.map((r, j) => `${j + 1}. ${r.title} — دستهٔ فروشگاه: ${storeLink(r)?.name ?? '-'}`).join('\n');
+    const ans = await generateText(
+      [
+        { role: 'system', content: 'تو ویراستار مجلهٔ «کاروان صنعت» هستی؛ فروشگاهی برای تجهیزات تأسیسات، صنعتی، خودرو، برق، ابزار، لوازم خانگی، اداری و کشاورزی. برای هر موضوع بگو آیا کسی که آن را جست‌وجو می‌کند احتمالاً کالای همان دستهٔ فروشگاه را می‌خرد یا به کار می‌برد (keep)، یا جست‌وجوگر دنبال تکلیف درسی، سرگرمی، داستان، آزمون، دستورپخت، سلامت/زیبایی یا اطلاعات بی‌ربط به خرید است (skip). فقط خروجی بده، هر خط: «شماره: keep» یا «شماره: skip دلیل کوتاه».' },
+        { role: 'user', content: list },
+      ],
+      { model: DEFAULT_DRAFT_MODEL(), maxTokens: 2500, temperature: 0, stage: 'content-draft', useFallback: false },
+      createExecutionContext(),
+    ).catch(() => '');
+    const verdict = new Map<number, string>();
+    for (const line of ans.split('\n')) {
+      const m = /^\s*(\d+)\s*[:.\-]\s*(keep|skip)\s*(.*)$/i.exec(line.replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))));
+      if (m) verdict.set(Number(m[1]), m[2].toLowerCase() === 'keep' ? 'keep' : `skip:${m[3].trim().slice(0, 60) || 'بی‌ربط به خرید'}`);
+    }
+    for (let j = 0; j < part.length; j++) {
+      const v = verdict.get(j + 1);
+      if (!v) continue; // unanswered: screened again next time
+      await client.hSet('mag:screen', String(part[j].row), v);
+      if (v === 'keep') kept++;
+      else skipped++;
+    }
+  }
+  const all = await client.hGetAll('mag:screen');
+  const keepTotal = Object.values(all).filter(v => v === 'keep').length;
+  return { screened: batch.length, kept, skipped, skippedRule, remaining: Math.max(0, todo.length - batch.length), totalKeep: keepTotal, totalScreened: Object.keys(all).length };
 }
