@@ -16,6 +16,12 @@ export const maxDuration = 300;
 export async function GET(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
+  if (new URL(request.url).searchParams.get('screen') === 'all') {
+    // every verdict, one per line: «row<TAB>keep» or «row<TAB>skip:reason» (for the review sheet)
+    const all = (await (await kv())?.hGetAll('mag:screen')) ?? {};
+    const text = Object.entries(all).sort((a, b) => Number(a[0]) - Number(b[0])).map(([k, v]) => `${k}\t${v}`).join('\n');
+    return new Response(text, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  }
   const screen = await (await kv())?.get('mag:screen:last');
   return Response.json({ ok: true, ...(await magStatus()), screen: screen ? JSON.parse(screen) : null }, { headers: { 'Cache-Control': 'no-store' } });
 }
