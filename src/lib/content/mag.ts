@@ -142,7 +142,7 @@ ${store ? `\n${store}\n` : ''}`,
       rank_math_title: seoTitle,
       rank_math_description: parts.seoDesc,
       rank_math_focus_keyword: (r.q[0] ?? parts.title).slice(0, 80),
-      cs_mag_faq: JSON.stringify(parts.faq),
+      cs_mag_faq: parts.faq, // the store registers it as an array of {q, a} objects
       ...(cat?.slug ? { cs_mag_shop_cat: cat.slug } : {}),
     },
   };
@@ -166,8 +166,9 @@ async function oldPostTitles(): Promise<string[]> {
 const tokens = (s: string) => new Set(norm(s).replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(w => w.length > 2));
 /** Share of the smaller title's words found in the other (0..1). Pure. */
 export function overlap(a: string, b: string): number {
-  const x = tokens(a);
-  const y = tokens(b);
+  return share(tokens(a), tokens(b));
+}
+function share(x: Set<string>, y: Set<string>): number {
   if (!x.size || !y.size) return 0;
   let n = 0;
   for (const w of x) if (y.has(w)) n++;
@@ -176,10 +177,12 @@ export function overlap(a: string, b: string): number {
 
 /** Pilot pick: per site the rows with the most searches and a store category, not repeating an old post. */
 export function pickPilot(rows: MagRow[], old: string[], perSite = 2, done: Set<number> = new Set()): MagRow[] {
+  const oldT = old.map(tokens);
   const bySite = new Map<string, MagRow[]>();
   for (const r of rows) {
     if (done.has(r.row) || !r.shop.length || r.site.startsWith('تعیین')) continue;
-    if (old.some(t => overlap(t, r.title) >= 0.6)) continue;
+    const rt = tokens(r.title);
+    if (oldT.some(t => share(t, rt) >= 0.6)) continue;
     bySite.set(r.site, [...(bySite.get(r.site) ?? []), r]);
   }
   const out: MagRow[] = [];
