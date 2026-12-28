@@ -51,6 +51,19 @@ export function usableSearches(q: string[]): string[] {
   return q.filter(x => !NAV.test(x));
 }
 
+/** A short clean address from the main search: letters, digits and dashes, at most 6 words (WordPress cut long titles mid-word). Pure. */
+export function magSlug(text: string): string {
+  return text
+    .replace(/[\u200c]/g, '-')
+    .replace(/[^\p{L}\p{N}\s-]+/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 6)
+    .join('-')
+    .replace(/-+/g, '-')
+    .toLowerCase();
+}
+
 const SITE_TOPIC = (site: string) => site.replace(/^[\d۰-۹]+\.\s*سایت\s*/, '').replace(/\s*\(.*\)$/, '').trim() || 'عمومی';
 
 const WRITE_SYSTEM = `تو نویسندهٔ فنی «مجلهٔ کاروان صنعت» هستی (تجهیزات تأسیسات، صنعتی، خودرو، خانه و کشاورزی) و فارسی روان و دقیق با نیم‌فاصلهٔ درست می‌نویسی.
@@ -179,6 +192,7 @@ ${store ? `\n${store}\n` : ''}`,
   const author = await editor();
   const body: Record<string, unknown> = {
     title: parts.title,
+    slug: magSlug(mainQuery(r)),
     content: html,
     status,
     ...(topic ? { mag_topic: [topic] } : {}),
@@ -429,4 +443,9 @@ export async function screenMag(opts: { limit?: number } = {}) {
   const all = await client.hGetAll('mag:screen');
   const keepTotal = Object.values(all).filter(v => v === 'keep').length;
   return { screened: batch.length, kept, skipped, skippedRule, remaining: Math.max(0, todo.length - batch.length), totalKeep: keepTotal, totalScreened: Object.keys(all).length };
+}
+
+export async function setMagSlug(id: number, slug: string) {
+  const r = await wpSend<{ link: string }>(`/wp-json/wp/v2/cs_mag/${id}`, { slug: magSlug(slug) });
+  return { id, ok: r.status === 200, link: r.data?.link, ...(r.status === 200 ? {} : { error: `${r.status} ${r.error ?? ''}` }) };
 }

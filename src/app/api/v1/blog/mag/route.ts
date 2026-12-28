@@ -7,7 +7,7 @@
  */
 import { requireApiKey } from '@/lib/api/auth';
 import { kv } from '@/lib/content/store';
-import { magStatus, screenMag, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
+import { magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,6 +35,12 @@ export async function POST(request: Request) {
         .then(async r => (await kv())?.set('mag:screen:last', JSON.stringify({ at: new Date().toISOString(), ...r })))
         .catch(async e => (await kv())?.set('mag:screen:last', JSON.stringify({ at: new Date().toISOString(), error: String(e) })));
       return Response.json({ ok: true, started: true });
+    }
+    if (b.action === 'slug') {
+      const list = Array.isArray(b.ids) ? (b.ids as Array<{ id?: unknown; slug?: unknown }>).filter(x => Number(x?.id) > 0 && typeof x?.slug === 'string').slice(0, 30) : [];
+      const results = [];
+      for (const x of list) results.push(await setMagSlug(Number(x.id), String(x.slug)));
+      return Response.json({ ok: true, results });
     }
     if (b.action === 'trash') {
       const ids = Array.isArray(b.ids) ? b.ids.map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 100) : [];

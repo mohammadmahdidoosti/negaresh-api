@@ -388,3 +388,9 @@ test("mag: lifestyle and health topics out of scope", async () => {
   assert.equal(inScope({ site: "۹. سایت سلامت، آزمایشگاه و ایمنی", area: "اطفا و اعلام حریق" }), true);
   assert.equal(inScope({ site: "۴. سایت تاسیسات و ساختمان", area: "شیرآلات" }), true);
 });
+
+test("mag: clean short slug", async () => {
+  const { magSlug } = await jiti.import("../src/lib/content/mag.ts");
+  assert.equal(magSlug("چسب قطره‌ای چطوری پاک میشه؟"), "چسب-قطره-ای-چطوری-پاک-میشه");
+  assert.equal(magSlug("بهترین باتری موبایل: ساختار، ظرفیت و راهنمای انتخاب"), "بهترین-باتری-موبایل-ساختار-ظرفیت-و");
+});
