@@ -9,6 +9,8 @@ export async function register() {
   startDailySchedule();
   const { startCrawlSchedule } = await import('./lib/content/crawl');
   startCrawlSchedule();
+  const { startMagSchedule } = await import('./lib/content/mag');
+  startMagSchedule();
   const { resumeBatchIfRunning } = await import('./lib/content/suggestBatch');
   void resumeBatchIfRunning();
 }

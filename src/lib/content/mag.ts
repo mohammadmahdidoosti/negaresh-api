@@ -501,3 +501,35 @@ export async function fillShopCats() {
   }
   return out;
 }
+
+/**
+ * Daily publishing (owner, 28 Dec 2026): every day at 05:00 Tehran the next MAG_DAILY (default 30) screened topics
+ * are written and published (articles with an issue stay drafts). Sites taken in turn, most-searched first.
+ * MAG_DAILY=off (or 0) stops it.
+ */
+const DAILY_KEY = 'mag:daily:last';
+export function magDailyDue(now: number, last: string | null): boolean {
+  const t = new Date(now + 3.5 * 3600_000);
+  if (t.getUTCHours() !== 5) return false;
+  return last !== t.toISOString().slice(0, 10);
+}
+
+export function startMagSchedule(): void {
+  const g2 = globalThis as { __negareshMagTimer?: unknown };
+  const n = process.env.MAG_DAILY === 'off' ? 0 : Number(process.env.MAG_DAILY ?? 30) || 0;
+  if (g2.__negareshMagTimer || n <= 0) return;
+  const tick = async () => {
+    try {
+      const client = await kv();
+      if (!client) return;
+      if (!magDailyDue(Date.now(), await client.get(DAILY_KEY))) return;
+      if (!(await client.set('mag:daily:lock', '1', { NX: true, EX: 3 * 3600 }))) return;
+      await client.set(DAILY_KEY, new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10));
+      const r = await startMag({ pilot: Math.ceil(n / 6), limit: n, status: 'publish', concurrency: 4, maxUsd: Math.max(0.2, n * 0.004), label: `انتشار روزانهٔ مجله ${new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10)}` });
+      console.log('[mag-daily]', r.total);
+    } catch (error) {
+      console.error('[mag-daily]', error);
+    }
+  };
+  g2.__negareshMagTimer = setInterval(tick, 10 * 60_000);
+}

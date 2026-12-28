@@ -394,3 +394,10 @@ test("mag: clean short slug", async () => {
   assert.equal(magSlug("چسب قطره‌ای چطوری پاک میشه؟"), "چسب-قطره-ای-چطوری-پاک-میشه");
   assert.equal(magSlug("بهترین باتری موبایل: ساختار، ظرفیت و راهنمای انتخاب"), "بهترین-باتری-موبایل-ساختار-ظرفیت-و");
 });
+
+test("mag daily publishing window: 05:xx Tehran once a day", async () => {
+  const { magDailyDue } = await jiti.import("../src/lib/content/mag.ts");
+  assert.equal(magDailyDue(Date.parse("2026-12-29T01:40:00Z"), null), true); // 05:10 Tehran
+  assert.equal(magDailyDue(Date.parse("2026-12-29T01:40:00Z"), "2026-12-29"), false);
+  assert.equal(magDailyDue(Date.parse("2026-12-29T00:40:00Z"), null), false);
+});
