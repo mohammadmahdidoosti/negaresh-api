@@ -1,13 +1,14 @@
 /**
  * Store of generated category content.
- * - Always keeps an in-memory cache (latest 10 results per category).
+ * - Always keeps an in-memory cache (latest 3 results per category).
  * - When REDIS_URL / KV_URL is set (Redis 7 with persistence on the VPS), every result is also written there, so results
  *   survive restarts and sleep of the free web service.
  */
 import { createClient } from 'redis';
 import type { ContentResult } from './pipeline';
 
-const KEEP_PER_CATEGORY = 10;
+// 10 until 28 Dec 2026: ~23k old versions (≈40 KB each) filled Redis; the published one is kept by pruneResults too
+const KEEP_PER_CATEGORY = 3;
 const catKey = (categoryId: string) => `content:cat:${categoryId}`;
 type Client = ReturnType<typeof createClient>;
 
@@ -77,6 +78,48 @@ async function ensureLoaded(): Promise<void> {
     }
   })();
   await g.__negareshKvLoading;
+}
+
+/**
+ * Remove old versions: per category keep the newest `keep` results and the one the latest publish used (its backup
+ * names it); relink backups keep only the newest. dry: only count. Rewrites the AOF afterwards so the disk shrinks too.
+ */
+export async function pruneResults(opts: { keep?: number; dry?: boolean } = {}) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  const keep = Math.max(2, Math.floor(opts.keep ?? 2));
+  let categories = 0;
+  let removed = 0;
+  let keptPublished = 0;
+  for await (const key of client.scanIterator({ MATCH: 'content:cat:*', COUNT: 1000 })) {
+    for (const k of Array.isArray(key) ? key : [key]) {
+      categories++;
+      const ids = await client.zRange(k, 0, -1); // oldest first
+      if (ids.length <= keep) continue;
+      const catId = k.slice('content:cat:'.length);
+      const last = await client.lIndex(`publish:backup:${catId}`, 0);
+      const published = last ? (JSON.parse(last) as { resultId?: string }).resultId : undefined;
+      const drop = ids.slice(0, ids.length - keep).filter(id => id !== published);
+      if (published && ids.slice(0, ids.length - keep).includes(published)) keptPublished++;
+      if (!drop.length) continue;
+      removed += drop.length;
+      if (opts.dry) continue;
+      await client.multi().del(drop.map(id => `content:result:${id}`)).zRem('content:results', drop).zRem(k, drop).exec();
+      const cached = results.get(catId);
+      if (cached) results.set(catId, cached.filter(r => !drop.includes(r.resultId)));
+    }
+  }
+  let relinkTrimmed = 0;
+  for await (const key of client.scanIterator({ MATCH: 'relink:backup:*', COUNT: 1000 })) {
+    for (const k of Array.isArray(key) ? key : [key]) {
+      const n = await client.lLen(k);
+      if (n <= 1) continue;
+      relinkTrimmed += n - 1;
+      if (!opts.dry) await client.lTrim(k, 0, 0);
+    }
+  }
+  if (!opts.dry) await client.sendCommand(['BGREWRITEAOF']).catch(() => undefined);
+  return { dry: !!opts.dry, keep, categories, removed, keptPublished, relinkTrimmed };
 }
 
 export async function saveResult(result: ContentResult): Promise<void> {

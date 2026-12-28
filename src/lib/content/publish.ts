@@ -278,7 +278,7 @@ export async function relinkPlan(result: ContentResult): Promise<{ kind: 'write'
   const client = await kv();
   if (client) {
     await client.lPush(`relink:backup:${result.category.id}`, JSON.stringify({ at: new Date().toISOString(), termId: term.id, description: current }));
-    await client.lTrim(`relink:backup:${result.category.id}`, 0, 2);
+    await client.lTrim(`relink:backup:${result.category.id}`, 0, 0); // newest only (28 Dec 2026)
   }
   return { kind: 'write', termId: term.id, html };
 }
