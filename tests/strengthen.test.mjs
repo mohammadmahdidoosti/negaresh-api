@@ -349,3 +349,9 @@ test("mag: article split into body, FAQ and SEO lines; old-post overlap; pilot p
   const pick = pickPilot(rows, ["شیر برقی چیست؟"], 2);
   assert.deepEqual(pick.map(r => r.row), [4]);
 });
+
+test("mag: banned search words softened in place, whole words only", async () => {
+  const { softenBanned } = await jiti.import("../src/lib/content/mag.ts");
+  assert.equal(softenBanned("بهترین برند و ارزان ترین مدل"), "مناسب‌ترین برند و مقرون‌به‌صرفه‌ترین مدل");
+  assert.equal(softenBanned("امپریال"), "امپریال");
+});

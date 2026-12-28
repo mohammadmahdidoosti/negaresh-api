@@ -23,7 +23,14 @@ import { wpGet, wpSend } from './wp';
 
 export interface MagRow { row: number; site: string; area: string; title: string; intent: string; shop: string[]; q: string[] }
 const K = { queue: 'mag:queue', state: 'mag:state', log: 'mag:log', lock: 'mag:lock', done: 'mag:done' };
-const FORBID = /(بهترین|نمایندگی|نماینده رسمی|مجاز|اورجینال|ارزان[‌\s]?ترین|تخفیف|گارانتی|ضمانت|تضمین|تومان|ریال|فوری|همان روز)/;
+const FORBID = /(?<![\u0600-\u06FF])(بهترین|نمایندگی|نماینده رسمی|مجاز|اورجینال|ارزان[‌\s]?ترین|تخفیف|گارانتی|ضمانت|تضمین|تومان|ریال|فوری|همان روز)(?![\u0600-\u06FF])/;
+/** Words people search with that the text must not repeat: replaced in place (no new draft). Pure. */
+export function softenBanned(s: string): string {
+  return s
+    .replace(/(?<![\u0600-\u06FF])بهترین(?![\u0600-\u06FF])/g, 'مناسب‌ترین')
+    .replace(/(?<![\u0600-\u06FF])ارزان[‌\s]?ترین(?![\u0600-\u06FF])/g, 'مقرون‌به‌صرفه‌ترین')
+    .replace(/(?<![\u0600-\u06FF])اورجینال(?![\u0600-\u06FF])/g, 'اصلی');
+}
 
 let rowsCache: MagRow[] | null = null;
 export function magRows(): MagRow[] {
@@ -37,6 +44,7 @@ const WRITE_SYSTEM = `تو نویسندهٔ فنی «مجلهٔ کاروان ص�
 قواعد:
 - مقالهٔ آموزشی و کاربردی بنویس، نه متن فروش. فقط دانش جاافتاده و مطمئن؛ هر جا مطمئن نیستی کلی بنویس و عدد، استاندارد یا مشخصهٔ دقیق نساز.
 - برند و مشخصه فقط از «داده‌های فروشگاه» که داده می‌شود یا برندهایی که در عنوان و جست‌وجوها آمده؛ برند دیگری نام نبر.
+- اگر جست‌وجوها «بهترین» یا «ارزان‌ترین» دارند، به‌جایش «معیارهای انتخاب» یا «مناسب‌ترین برای …» بنویس.
 - ممنوع: قیمت، تخفیف، موجودی، «بهترین»، «تضمین»، «گارانتی»، «نمایندگی»، «مجاز»، «رسمی»، «اورجینال»، «فوری» و هر ادعای مطلق.
 - ساختار: یک تیتر # در اول؛ مقدمهٔ ۲ تا ۳ جمله‌ای که همان اول جواب اصلی را می‌دهد؛ بخش‌ها با ## و زیربخش‌ها با ###؛ هر جا مقایسه یا مشخصات هست جدول Markdown؛ برای «how-to» و «fix» مراحل شماره‌دار و نکته‌های ایمنی.
 - در آخر «## سؤالات متداول» با ۴ تا ۶ سؤال: هر سؤال «### …» و پاسخ ۲ تا ۳ جمله‌ای زیرش.
@@ -120,8 +128,8 @@ ${store ? `\n${store}\n` : ''}`,
       { model: DEFAULT_DRAFT_MODEL(), maxTokens: 9000, temperature: 0.4, stage: 'content-draft', useFallback: false },
       ctx,
     );
-  let parts = splitArticle(await ask());
-  if (!parts.title || parts.body.split(/\s+/).length < 300) parts = splitArticle(await ask());
+  let parts = splitArticle(softenBanned(await ask()));
+  if (!parts.title || parts.body.split(/\s+/).length < 300) parts = splitArticle(softenBanned(await ask()));
   const issues: string[] = [];
   if (!parts.title) issues.push('عنوان ندارد');
   if (parts.body.split(/\s+/).length < 300) issues.push('متن کوتاه است');
