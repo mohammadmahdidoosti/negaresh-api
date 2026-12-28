@@ -243,12 +243,20 @@ export const TIER_WORDS: Record<Tier, { min: number; max: number }> = {
   skip: { min: 0, max: 0 },
 };
 
+/** Normalised names and slugs, made once per taxonomy load (searching normalised every name on every call took minutes for thousands of lookups). */
+let searchIndex: { of: unknown; size: number; rows: Array<{ cat: Category; name: string; slug: string }> } | null = null;
+function searchRows() {
+  const s = load();
+  if (!searchIndex || searchIndex.of !== s || searchIndex.size !== s.byId.size) searchIndex = { of: s, size: s.byId.size, rows: [...s.byId.values()].map(cat => ({ cat, name: norm(cat.name), slug: norm(cat.slug) })) };
+  return searchIndex.rows;
+}
+
 export function searchCategories(q: string, opts: { hasProducts?: boolean; limit?: number } = {}): Category[] {
   const needle = norm(q);
   const out: Category[] = [];
-  for (const cat of load().byId.values()) {
+  for (const { cat, name, slug } of searchRows()) {
     if (opts.hasProducts && cat.products <= 0) continue;
-    if (needle && !norm(cat.name).includes(needle) && !norm(cat.slug).includes(needle)) continue;
+    if (needle && !name.includes(needle) && !slug.includes(needle)) continue;
     out.push(cat);
   }
   return out.sort((a, b) => b.products - a.products).slice(0, opts.limit ?? 30);
