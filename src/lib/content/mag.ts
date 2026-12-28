@@ -1,0 +1,287 @@
+/**
+ * Blog subdomain (blog.caravansanat.com, 2026-12): new informational articles from the «سایت‌های اطلاعاتی» sheet
+ * (data/mag-articles.json.gz: site, title, intent, store categories, real searches) are written by Negaresh and saved
+ * in WordPress as the `cs_mag` post type (served on the subdomain; the 558 old posts stay on the main site).
+ * - the store's categories are linked inline (absolute caravansanat.com addresses); the template draws the
+ *   «خرید از کاروان صنعت» box from meta cs_mag_shop_cat, so the article carries no related box of its own;
+ * - the FAQ goes to meta cs_mag_faq (the template renders it with FAQPage schema), not into the body;
+ * - topics: one mag_topic per sheet «site» (created when missing).
+ * A run is a background queue in Redis (one at a time); `status` draft for review, publish later.
+ */
+import { gunzipSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { markdownToSafeHtml } from '@/lib/markdown-renderer';
+import { createExecutionContext, generateText } from '@/lib/humanizer';
+import { usageSummary } from '@/lib/usage-ledger';
+import { linkPost } from './blog';
+import { DEFAULT_DRAFT_MODEL } from './pipeline';
+import { fetchProductData } from './site';
+import { allKnownBrands, findCategory, norm } from './taxonomy';
+import { kv } from './store';
+import { wpGet, wpSend } from './wp';
+
+export interface MagRow { row: number; site: string; area: string; title: string; intent: string; shop: string[]; q: string[] }
+const K = { queue: 'mag:queue', state: 'mag:state', log: 'mag:log', lock: 'mag:lock', done: 'mag:done' };
+const FORBID = /(بهترین|نمایندگی|نماینده رسمی|مجاز|اورجینال|ارزان[‌\s]?ترین|تخفیف|گارانتی|ضمانت|تضمین|تومان|ریال|فوری|همان روز)/;
+
+let rowsCache: MagRow[] | null = null;
+export function magRows(): MagRow[] {
+  rowsCache ??= JSON.parse(gunzipSync(readFileSync(path.join(process.cwd(), 'data', 'mag-articles.json.gz'))).toString('utf8')) as MagRow[];
+  return rowsCache;
+}
+
+const SITE_TOPIC = (site: string) => site.replace(/^[\d۰-۹]+\.\s*سایت\s*/, '').replace(/\s*\(.*\)$/, '').trim() || 'عمومی';
+
+const WRITE_SYSTEM = `تو نویسندهٔ فنی «مجلهٔ کاروان صنعت» هستی (تجهیزات تأسیسات، صنعتی، خودرو، خانه و کشاورزی) و فارسی روان و دقیق با نیم‌فاصلهٔ درست می‌نویسی.
+قواعد:
+- مقالهٔ آموزشی و کاربردی بنویس، نه متن فروش. فقط دانش جاافتاده و مطمئن؛ هر جا مطمئن نیستی کلی بنویس و عدد، استاندارد یا مشخصهٔ دقیق نساز.
+- برند و مشخصه فقط از «داده‌های فروشگاه» که داده می‌شود یا برندهایی که در عنوان و جست‌وجوها آمده؛ برند دیگری نام نبر.
+- ممنوع: قیمت، تخفیف، موجودی، «بهترین»، «تضمین»، «گارانتی»، «نمایندگی»، «مجاز»، «رسمی»، «اورجینال»، «فوری» و هر ادعای مطلق.
+- ساختار: یک تیتر # در اول؛ مقدمهٔ ۲ تا ۳ جمله‌ای که همان اول جواب اصلی را می‌دهد؛ بخش‌ها با ## و زیربخش‌ها با ###؛ هر جا مقایسه یا مشخصات هست جدول Markdown؛ برای «how-to» و «fix» مراحل شماره‌دار و نکته‌های ایمنی.
+- در آخر «## سؤالات متداول» با ۴ تا ۶ سؤال: هر سؤال «### …» و پاسخ ۲ تا ۳ جمله‌ای زیرش.
+- پاراگراف‌ها کوتاه. بخش «نتیجه‌گیری» ننویس.
+- در خط آخر، جدا از متن، این دو خط را بنویس:
+عنوان سئو: (حداکثر ۶۰ نویسه، با عبارت اصلی)
+توضیح متا: (۱۲۰ تا ۱۵۵ نویسه)`;
+
+const INTENT: Record<string, string> = {
+  'how-to': 'راهنمای مرحله‌به‌مرحلهٔ انجام کار',
+  fix: 'علت‌یابی و رفع مشکل',
+  choose: 'راهنمای انتخاب و خرید آگاهانه (بدون قیمت)',
+  compare: 'مقایسهٔ گزینه‌ها با جدول',
+  explain: 'توضیح اینکه چیست و چطور کار می‌کند',
+  health: 'نکته‌های سلامت و ایمنی، محتاط و بدون توصیهٔ درمانی قطعی',
+  info: 'اطلاعات کاربردی',
+  other: 'مقالهٔ کاربردی',
+};
+
+/** Markdown → title, body (without FAQ and the trailing meta lines), FAQ pairs, SEO title and description. Pure. */
+export function splitArticle(md: string) {
+  const seoTitle = (md.match(/^\s*عنوان سئو\s*[:：]\s*(.+)$/m)?.[1] ?? '').trim();
+  const seoDesc = (md.match(/^\s*توضیح متا\s*[:：]\s*(.+)$/m)?.[1] ?? '').trim();
+  let text = md.replace(/^\s*(عنوان سئو|توضیح متا)\s*[:：].*$/gm, '').trim();
+  const title = (text.match(/^#\s+(.+)$/m)?.[1] ?? '').trim();
+  text = text.replace(/^#\s+.+$/m, '').trim();
+  const faq: Array<{ q: string; a: string }> = [];
+  const at = text.search(/^##\s+(سؤالات|سوالات|پرسش‌های)\s*متداول.*$/m);
+  if (at >= 0) {
+    const tail = text.slice(at).replace(/^##.*$/m, '');
+    for (const part of tail.split(/^###\s+/m).slice(1)) {
+      const [q, ...rest] = part.split('\n');
+      const a = rest.join('\n').replace(/\n##[\s\S]*$/, '').trim();
+      if (q.trim() && a) faq.push({ q: q.trim().replace(/[*_]/g, ''), a: a.replace(/\s+/g, ' ') });
+    }
+    text = text.slice(0, at).trim();
+  }
+  return { title, body: text, faq: faq.slice(0, 8), seoTitle: seoTitle.slice(0, 65), seoDesc: seoDesc.slice(0, 160) };
+}
+
+/** Remove the related-products box that linkPost adds (the template has its own). Pure. */
+const dropBox = (html: string) => html.replace(/\n*<!-- negaresh:related -->[\s\S]*?<!-- \/negaresh:related -->/g, '');
+
+const topicIds = new Map<string, number>();
+async function topicId(name: string): Promise<number | undefined> {
+  if (topicIds.has(name)) return topicIds.get(name);
+  const found = await wpGet<Array<{ id: number; name: string }>>(`/wp-json/wp/v2/mag_topic?search=${encodeURIComponent(name)}&per_page=20&_fields=id,name`);
+  let id = (found.data ?? []).find(t => norm(t.name.replace(/&amp;/g, '&')) === norm(name))?.id;
+  if (!id) {
+    const made = await wpSend<{ id: number }>('/wp-json/wp/v2/mag_topic', { name });
+    id = made.data?.id;
+  }
+  if (id) topicIds.set(name, id);
+  return id;
+}
+
+export async function writeMag(r: MagRow, opts: { status?: 'draft' | 'publish'; ctx?: ReturnType<typeof createExecutionContext> } = {}) {
+  const cat = r.shop.map(s => findCategory(s)).find(Boolean);
+  let store = '';
+  if (cat?.slug) {
+    const data = await fetchProductData(cat.slug, allKnownBrands()).catch(() => null);
+    if (data && data.total > 0) {
+      const brands = data.brands.slice(0, 8).map(b => b.brand).join('، ');
+      store = `داده‌های فروشگاه (دستهٔ «${cat.name}»، ${data.total} محصول):\n- نمونهٔ نام محصولات: ${data.names.slice(0, 10).join('؛ ')}${brands ? `\n- برندها: ${brands}` : ''}`;
+    }
+  }
+  const target = r.q.length >= 15 ? 1600 : r.q.length >= 6 ? 1200 : 900;
+  const ctx = opts.ctx ?? createExecutionContext();
+  const ask = async () =>
+    generateText(
+      [
+        { role: 'system', content: WRITE_SYSTEM },
+        {
+          role: 'user',
+          content: `موضوع: «${r.title}» — نوع مقاله: ${INTENT[r.intent] ?? INTENT.other}. حدود ${target} کلمه.
+این جست‌وجوهای واقعی گوگل را پوشش بده؛ آن‌هایی که هم‌معنی‌اند را با هم جواب بده؛ هر گروه یا یک بخش ## / ### است یا یک سؤال متداول (عبارت را در تیتر بیاور اگر طبیعی است):
+${r.q.slice(0, 25).map(q => `- ${q}`).join('\n')}
+${store ? `\n${store}\n` : ''}`,
+        },
+      ],
+      { model: DEFAULT_DRAFT_MODEL(), maxTokens: 9000, temperature: 0.4, stage: 'content-draft', useFallback: false },
+      ctx,
+    );
+  let parts = splitArticle(await ask());
+  if (!parts.title || parts.body.split(/\s+/).length < 300) parts = splitArticle(await ask());
+  const issues: string[] = [];
+  if (!parts.title) issues.push('عنوان ندارد');
+  if (parts.body.split(/\s+/).length < 300) issues.push('متن کوتاه است');
+  const all = [parts.title, parts.body, parts.faq.map(f => `${f.q} ${f.a}`).join(' '), parts.seoTitle, parts.seoDesc].join('\n');
+  const bad = all.match(FORBID)?.[0];
+  if (bad) issues.push(`کلمهٔ ممنوع: ${bad}`);
+  const linked = linkPost(markdownToSafeHtml(parts.body), parts.title);
+  const html = `<!-- negaresh:mag row=${r.row} -->\n${dropBox(linked.html)}`;
+  const topic = await topicId(SITE_TOPIC(r.site));
+  const seoTitle = parts.seoTitle || parts.title.slice(0, 60);
+  const status = issues.length ? 'draft' : opts.status ?? 'draft';
+  const body: Record<string, unknown> = {
+    title: parts.title,
+    content: html,
+    status,
+    ...(topic ? { mag_topic: [topic] } : {}),
+    meta: {
+      rank_math_title: seoTitle,
+      rank_math_description: parts.seoDesc,
+      rank_math_focus_keyword: (r.q[0] ?? parts.title).slice(0, 80),
+      cs_mag_faq: JSON.stringify(parts.faq),
+      ...(cat?.slug ? { cs_mag_shop_cat: cat.slug } : {}),
+    },
+  };
+  const w = await wpSend<{ id: number; link: string }>('/wp-json/wp/v2/cs_mag', body);
+  if ((w.status !== 201 && w.status !== 200) || !w.data?.id) throw new Error(`ذخیرهٔ مقاله ناموفق بود (${w.status}): ${w.error ?? ''}`);
+  return { id: w.data.id, link: w.data.link, status, title: parts.title, words: parts.body.split(/\s+/).length, faq: parts.faq.length, links: linked.inline.map(t => t.name), shopCat: cat?.name ?? null, issues };
+}
+
+/** Titles of the main site's blog posts (the new articles must not repeat them). */
+async function oldPostTitles(): Promise<string[]> {
+  const out: string[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const r = await wpGet<Array<{ title: { rendered: string } }>>(`/wp-json/wp/v2/posts?per_page=100&page=${page}&_fields=title`);
+    if (r.status !== 200 || !Array.isArray(r.data)) break;
+    out.push(...r.data.map(p => p.title.rendered));
+    if (r.data.length < 100) break;
+  }
+  return out;
+}
+
+const tokens = (s: string) => new Set(norm(s).replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(w => w.length > 2));
+/** Share of the smaller title's words found in the other (0..1). Pure. */
+export function overlap(a: string, b: string): number {
+  const x = tokens(a);
+  const y = tokens(b);
+  if (!x.size || !y.size) return 0;
+  let n = 0;
+  for (const w of x) if (y.has(w)) n++;
+  return n / Math.min(x.size, y.size);
+}
+
+/** Pilot pick: per site the rows with the most searches and a store category, not repeating an old post. */
+export function pickPilot(rows: MagRow[], old: string[], perSite = 2, done: Set<number> = new Set()): MagRow[] {
+  const bySite = new Map<string, MagRow[]>();
+  for (const r of rows) {
+    if (done.has(r.row) || !r.shop.length || r.site.startsWith('تعیین')) continue;
+    if (old.some(t => overlap(t, r.title) >= 0.6)) continue;
+    bySite.set(r.site, [...(bySite.get(r.site) ?? []), r]);
+  }
+  const out: MagRow[] = [];
+  for (const list of bySite.values()) {
+    const intents = new Set<string>();
+    for (const r of [...list].sort((a, b) => b.q.length - a.q.length)) {
+      if (out.filter(x => x.site === r.site).length >= perSite) break;
+      if (intents.has(r.intent)) continue; // different kinds of article per site
+      intents.add(r.intent);
+      out.push(r);
+    }
+  }
+  return out;
+}
+
+const g = globalThis as { __negareshMag?: { running: boolean } };
+const flag = (g.__negareshMag ??= { running: false });
+
+export async function startMag(opts: { rows?: number[]; pilot?: number; status?: 'draft' | 'publish'; concurrency?: number; maxUsd?: number; label?: string }) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  const st = await client.get(K.state);
+  if (st && ['running'].includes(JSON.parse(st).status)) throw new Error('یک اجرای مجله هنوز باز است.');
+  const all = magRows();
+  const done = new Set((await client.sMembers(K.done)).map(Number));
+  let pick: MagRow[];
+  if (opts.rows?.length) {
+    const want = new Set(opts.rows);
+    pick = all.filter(r => want.has(r.row));
+  } else {
+    pick = pickPilot(all, await oldPostTitles(), opts.pilot ?? 2, done);
+  }
+  await client.del([K.queue, K.log]);
+  if (pick.length) await client.rPush(K.queue, pick.map(r => JSON.stringify(r)));
+  const state = { id: new Date().toISOString(), label: opts.label ?? 'مجله', status: 'running', publish: opts.status === 'publish', concurrency: Math.max(1, Math.min(8, opts.concurrency ?? 4)), maxUsd: Math.max(0.05, Math.min(20, opts.maxUsd ?? 1)), total: pick.length, done: 0, saved: 0, held: 0, failed: 0, spentUsd: 0 };
+  await client.set(K.state, JSON.stringify(state));
+  void runMag();
+  return { ...state, rows: pick.map(r => ({ row: r.row, site: r.site, title: r.title, intent: r.intent })) };
+}
+
+export async function magStatus() {
+  const client = await kv();
+  if (!client) return null;
+  const st = await client.get(K.state);
+  if (st && JSON.parse(st).status === 'running' && !flag.running && !(await client.get(K.lock))) void runMag();
+  return { running: flag.running, state: st ? JSON.parse(st) : null, queued: await client.lLen(K.queue), log: (await client.lRange(K.log, 0, 49)).map(l => JSON.parse(l)), done: await client.sCard(K.done) };
+}
+
+async function runMag() {
+  if (flag.running) return;
+  const client = await kv();
+  if (!client) return;
+  if (!(await client.set(K.lock, '1', { NX: true, EX: 120 }))) return;
+  flag.running = true;
+  const renew = setInterval(() => void client.expire(K.lock, 120).catch(() => undefined), 40_000);
+  try {
+    const read = async () => JSON.parse((await client.get(K.state)) ?? '{}');
+    const worker = async () => {
+      for (;;) {
+        const s = await read();
+        if (s.status !== 'running') return;
+        if (s.spentUsd >= s.maxUsd) {
+          s.status = 'paused';
+          await client.set(K.state, JSON.stringify(s));
+          return;
+        }
+        const raw = await client.lPop(K.queue);
+        if (!raw) return;
+        const r = JSON.parse(raw) as MagRow;
+        const ctx = createExecutionContext();
+        const entry: Record<string, unknown> = { at: new Date().toISOString(), row: r.row, title: r.title };
+        let outcome = 'failed';
+        try {
+          const out = await writeMag(r, { status: s.publish ? 'publish' : 'draft', ctx });
+          Object.assign(entry, out);
+          outcome = out.issues.length ? 'held' : 'saved';
+          await client.sAdd(K.done, String(r.row));
+        } catch (error) {
+          entry.error = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+        }
+        const usd = Number((usageSummary(ctx.runId) as { knownCostUsd?: number }).knownCostUsd ?? 0);
+        entry.outcome = outcome;
+        entry.usd = Number(usd.toFixed(5));
+        const cur = await read();
+        cur.done += 1;
+        cur[outcome] = (cur[outcome] ?? 0) + 1;
+        cur.spentUsd = Number((cur.spentUsd + usd).toFixed(5));
+        await client.set(K.state, JSON.stringify(cur));
+        await client.lPush(K.log, JSON.stringify(entry));
+        await client.lTrim(K.log, 0, 499);
+      }
+    };
+    const s = await read();
+    await Promise.all(Array.from({ length: s.concurrency ?? 4 }, () => worker()));
+    const end = await read();
+    if (end.status === 'running' && (await client.lLen(K.queue)) === 0) {
+      end.status = 'done';
+      await client.set(K.state, JSON.stringify(end));
+    }
+  } finally {
+    clearInterval(renew);
+    flag.running = false;
+    await client.del(K.lock).catch(() => undefined);
+  }
+}

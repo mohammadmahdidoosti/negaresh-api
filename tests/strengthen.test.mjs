@@ -329,3 +329,23 @@ test("crawl sheet → product items: model rows take E as keyword and anchor, ot
   assert.equal(crawlNightDue(Date.parse("2026-12-27T22:40:00Z"), "2026-12-28"), false);
   assert.equal(crawlNightDue(Date.parse("2026-12-27T21:40:00Z"), null), false);
 });
+
+test("mag: article split into body, FAQ and SEO lines; old-post overlap; pilot pick", async () => {
+  const { splitArticle, overlap, pickPilot } = await jiti.import("../src/lib/content/mag.ts");
+  const md = "# شیر برقی چیست\n\nمقدمه.\n\n## انواع\n\nمتن.\n\n## سؤالات متداول\n\n### شیر برقی چطور کار می‌کند؟\nبا بوبین.\n\n### کجا استفاده می‌شود؟\nدر لوله‌کشی.\n\nعنوان سئو: شیر برقی چیست و چطور کار می‌کند\nتوضیح متا: راهنمای شیر برقی.";
+  const p = splitArticle(md);
+  assert.equal(p.title, "شیر برقی چیست");
+  assert.ok(!p.body.includes("سؤالات متداول"));
+  assert.equal(p.faq.length, 2);
+  assert.equal(p.faq[0].a, "با بوبین.");
+  assert.equal(p.seoTitle, "شیر برقی چیست و چطور کار می‌کند");
+  assert.ok(overlap("شیر برقی چیست؟", "شیر برقی چیست و انواع آن") >= 0.6);
+  const rows = [
+    { row: 2, site: "۱. سایت الف", title: "شیر برقی چیست", intent: "explain", shop: ["شیر برقی"], q: ["a", "b"] },
+    { row: 3, site: "۱. سایت الف", title: "نصب پمپ آب", intent: "how-to", shop: ["پمپ آب"], q: ["a"] },
+    { row: 4, site: "۱. سایت الف", title: "انتخاب پمپ", intent: "how-to", shop: ["پمپ"], q: ["a", "b", "c"] },
+    { row: 5, site: "۲. سایت ب", title: "کود اوره", intent: "choose", shop: [], q: ["a"] },
+  ];
+  const pick = pickPilot(rows, ["شیر برقی چیست؟"], 2);
+  assert.deepEqual(pick.map(r => r.row), [4]);
+});
