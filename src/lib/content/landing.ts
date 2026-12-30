@@ -40,6 +40,8 @@ const SYSTEM = `تو نویسندهٔ فنی «کاروان صنعت» هستی�
 
 export async function writeLanding(kind: LandingKind, id: number, name: string, opts: { products?: string[]; dry?: boolean } = {}) {
   const q = landingSearches(name);
+  const page = (await readLanding(kind, id)).data as { sellers?: number; products?: number; cities?: string[] } | undefined;
+  const facts = page ? `حقایق این صفحه (فقط همین‌ها را دربارهٔ فروشنده‌ها بگو): ${page.sellers ?? 0} فروشنده، ${page.products ?? 0} کالا، شهر فروشنده‌ها: ${(page.cities ?? []).join('، ') || 'نامشخص'}. اگر کاربر شهر دیگری را جست‌وجو کرده، صادقانه بگو فروشنده‌های فعلی از کدام شهرها هستند و ارسال یا استعلام از راه دور را توضیح بده.` : '';
   const ctx = createExecutionContext();
   const md = await generateText(
     [
@@ -48,7 +50,8 @@ export async function writeLanding(kind: LandingKind, id: number, name: string, 
         role: 'user',
         content: `صفحه: ${kind === 'brand' ? `فروشندگان و نمایندگان برند «${name}»` : `تولیدکنندگان «${name}»`} در کاروان صنعت.
 ${q.length ? `جست‌وجوهای واقعی:\n${q.map(x => `- ${x}`).join('\n')}` : ''}
-${opts.products?.length ? `نمونهٔ کالاهای این صفحه در سایت: ${opts.products.slice(0, 12).join('؛ ')}` : ''}`,
+${opts.products?.length ? `نمونهٔ کالاهای این صفحه در سایت: ${opts.products.slice(0, 12).join('؛ ')}` : ''}
+${facts}`,
       },
     ],
     { model: DEFAULT_DRAFT_MODEL(), maxTokens: 6000, temperature: 0.4, stage: 'content-draft', useFallback: false },
@@ -61,9 +64,14 @@ ${opts.products?.length ? `نمونهٔ کالاهای این صفحه در سا
   if (bad) issues.push(`کلمهٔ ممنوع: ${bad}`);
   if (/(کاروان[^.\n]{0,30}(نمایندگی|نماینده رسمی))|نماینده رسمی/.test(all)) issues.push('ادعای نمایندگی');
   if (p.body.split(/\s+/).length < 350) issues.push('متن کوتاه است');
-  const body = { title: p.title, content: markdownToSafeHtml(p.body), faq: p.faq, rank_math_title: p.seoTitle || p.title.slice(0, 60), rank_math_description: p.seoDesc };
+  // the store's fields: title/description (SEO), h1, lead (the opening paragraph), intro (the rest, HTML), faq [{q, a}]
+  const paras = p.body.split(/\n{2,}/);
+  const leadAt = paras.findIndex(x => x.trim() && !x.trim().startsWith('#'));
+  const lead = leadAt >= 0 ? paras[leadAt].replace(/\s+/g, ' ').trim() : '';
+  const rest = paras.filter((_, i) => i !== leadAt).join('\n\n');
+  const body = { title: p.seoTitle || p.title.slice(0, 60), description: p.seoDesc, h1: p.title, lead, intro: markdownToSafeHtml(rest), faq: p.faq };
   const usd = Number((usageSummary(ctx.runId) as { knownCostUsd?: number }).knownCostUsd ?? 0);
-  if (issues.length || opts.dry) return { saved: false, issues, usd, preview: { ...body, content: undefined, words: p.body.split(/\s+/).length } };
+  if (issues.length || opts.dry) return { saved: false, issues, usd, preview: { ...body, intro: undefined, words: p.body.split(/\s+/).length } };
   const w = await wpSend<Record<string, unknown>>(route(kind, id), body);
   return { saved: w.status === 200 || w.status === 201, status: w.status, error: w.error, issues, usd, response: w.data };
 }
