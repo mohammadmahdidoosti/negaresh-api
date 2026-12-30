@@ -432,3 +432,8 @@ test("services batch: a page covers a slightly longer title", async () => {
   assert.equal(covered("تعمیر دوچرخه", "تعمیر لیفتراک"), false);
   assert.equal(covered("تعمیر قفل و زبانه قفل درب", "تعمیر پمپ آب"), false);
 });
+
+test("services batch: promise-shaped searches are left out", async () => {
+  const { srvSearches } = await jiti.import("../src/lib/content/servicesBatch.ts");
+  assert.deepEqual(srvSearches(["تعمیر قفل درب در محل", "تعمیر قفل درب", "تعمیر قفل با ضمانت"]), ["تعمیر قفل درب"]);
+});

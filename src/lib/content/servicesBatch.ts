@@ -45,8 +45,8 @@ export function sameTopic(a: string, b: string): number {
   return n / Math.max(x.size, y.size);
 }
 
-const SKIP_Q = /(آموزش|نحوه|فیلم|ویدیو|ویدئو|دانلود|\bpdf\b|کلیپ)/i;
-/** Searches worth answering on a service page (DIY lessons and videos belong to articles). Pure. */
+const SKIP_Q = /(آموزش|نحوه|فیلم|ویدیو|ویدئو|دانلود|\bpdf\b|کلیپ|در[\s\u200c]*محل|ضمانت|گارانتی|نمایندگی|مجاز|رسمی|شبانه[\s\u200c]*روزی|فوری)/i;
+/** Searches worth answering on a service page: DIY lessons and videos belong to articles; «در محل», warranty and dealer searches only push the writer into promises QA rejects. Pure. */
 export function srvSearches(q: string[]): string[] {
   const ok = q.filter(x => !SKIP_Q.test(x));
   return (ok.length ? ok : q).slice(0, 30);
@@ -68,7 +68,7 @@ export function srvInput(r: SrvRow): ServiceInput {
     keywords: srvSearches(r.q).map(q => ({ q })),
     partCategories: r.item ? [r.item] : undefined,
     onsite: r.type === 'نصب' ? true : undefined,
-    guide: [GUIDE[r.type] ?? '', r.brand ? `برند این صفحه: ${r.brand} (فقط همین برند را برجسته کن؛ از نمایندگی یا رسمی بودن حرف نزن).` : ''].filter(Boolean).join('\n') || undefined,
+    guide: [GUIDE[r.type] ?? '', r.type === 'نصب' ? '' : 'عبارت‌های «در محل»، «اعزام»، «ضمانت»، «گارانتی» و «نمایندگی» را اصلاً ننویس، حتی برای رد کردن؛ اگر لازم شد فقط بگو تعمیرکار همکار پس از بررسی شرایط را اعلام می‌کند.', r.brand ? `برند این صفحه: ${r.brand} (فقط همین برند را برجسته کن؛ از نمایندگی یا رسمی بودن حرف نزن).` : ''].filter(Boolean).join('\n') || undefined,
     slug: magSlug(service),
     words: r.n >= 10 ? 1300 : r.n >= 4 ? 1000 : 800,
   };
