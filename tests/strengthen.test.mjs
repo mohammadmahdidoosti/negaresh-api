@@ -425,3 +425,10 @@ test("services daily window: 03:30–03:59 Tehran once a day", async () => {
   assert.equal(srvDailyDue(Date.parse("2026-12-29T00:05:00Z"), "2026-12-29"), false);
   assert.equal(srvDailyDue(Date.parse("2026-12-28T23:50:00Z"), null), false); // 03:20
 });
+
+test("services batch: a page covers a slightly longer title", async () => {
+  const { covered } = await jiti.import("../src/lib/content/servicesBatch.ts");
+  assert.equal(covered("تعمیر چرخ خیاطی صنعتی و راسته‌دوز", "تعمیر چرخ خیاطی صنعتی"), true);
+  assert.equal(covered("تعمیر دوچرخه", "تعمیر لیفتراک"), false);
+  assert.equal(covered("تعمیر قفل و زبانه قفل درب", "تعمیر پمپ آب"), false);
+});

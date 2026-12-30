@@ -84,6 +84,16 @@ export function srvOrder(rows: SrvRow[]): SrvRow[] {
   return out;
 }
 
+/** An existing page covers this topic: nearly the same words, or all of the page's words inside a slightly longer title. Pure. */
+export function covered(service: string, page: string): boolean {
+  if (sameTopic(service, page) >= 0.8) return true;
+  const x = words(page);
+  const y = words(service);
+  if (x.size < 2) return false;
+  for (const w of x) if (!y.has(w)) return false;
+  return x.size / y.size >= 0.6;
+}
+
 /** Rows not written yet and without a page in the store. */
 export async function srvPending() {
   const client = await kv();
@@ -95,7 +105,7 @@ export async function srvPending() {
   for (const r of srvRows()) {
     if (done.has(r.row)) continue;
     const s = srvService(r);
-    if (titles.some(t => sameTopic(s, t) >= 0.8)) exists.push(r);
+    if (titles.some(t => covered(s, t))) exists.push(r);
     else pending.push(r);
   }
   return { pending: srvOrder(pending), exists, done: done.size, pages: pages.length };
