@@ -349,6 +349,19 @@ export async function startMag(opts: { rows?: number[]; pilot?: number; limit?: 
   return { ...state, rows: pick.map(r => ({ row: r.row, site: r.site, title: r.title, intent: r.intent })) };
 }
 
+/** Stop the open run: workers finish the article in hand, the rest of the queue is dropped (rows stay unwritten). */
+export async function stopMag() {
+  const client = await kv();
+  if (!client) return null;
+  const st = await client.get(K.state);
+  if (!st) return null;
+  const s = JSON.parse(st);
+  if (s.status === 'running') s.status = 'stopped';
+  await client.set(K.state, JSON.stringify(s));
+  await client.del(K.queue);
+  return s;
+}
+
 export async function magStatus() {
   const client = await kv();
   if (!client) return null;

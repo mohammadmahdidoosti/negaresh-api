@@ -9,7 +9,7 @@
  */
 import { requireApiKey } from '@/lib/api/auth';
 import { kv } from '@/lib/content/store';
-import { fillShopCats, inScope, magRows, publishMagDrafts, setMagPublishDaily, storeCategory, magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
+import { fillShopCats, inScope, magRows, publishMagDrafts, stopMag, setMagPublishDaily, storeCategory, magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,6 +59,7 @@ export async function POST(request: Request) {
         .catch(async e => (await kv())?.set('mag:screen:last', JSON.stringify({ at: new Date().toISOString(), error: String(e) })));
       return Response.json({ ok: true, started: true });
     }
+    if (b.action === 'stop') return Response.json({ ok: true, state: await stopMag() });
     if (b.action === 'publishDaily') return Response.json({ ok: true, publishDaily: await setMagPublishDaily(Number((b as { n?: number }).n) || 0) });
     if (b.action === 'publishDrafts') return Response.json({ ok: true, results: await publishMagDrafts(Math.max(0, Math.min(200, Number((b as { n?: number }).n) || 0))) });
     if (b.action === 'fill-shop') return Response.json({ ok: true, results: await fillShopCats() });
