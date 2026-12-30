@@ -503,3 +503,8 @@ test("services: city pages only with two or more searches naming the city; renta
   const all = m.srvRows();
   assert.ok(all.some(r => r.kind === "rental") && all.some(r => r.city));
 });
+
+test("services batch: a 3-word page does not cover a different 5-word topic", async () => {
+  const { covered } = await jiti.import("../src/lib/content/servicesBatch.ts");
+  assert.equal(covered("پرس شیلنگ هیدرولیک و تعمیر دستگاه پرس شیلنگ", "تعمیر پرس هیدرولیک"), false);
+});

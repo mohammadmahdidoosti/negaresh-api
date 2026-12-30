@@ -139,7 +139,7 @@ export function covered(service: string, page: string): boolean {
   const y = words(service);
   if (x.size < 2) return false;
   for (const w of x) if (!y.has(w)) return false;
-  return x.size / y.size >= 0.6;
+  return x.size / y.size > 0.6; // «تعمیر پرس هیدرولیک» does not cover «پرس شیلنگ هیدرولیک و تعمیر دستگاه پرس شیلنگ» (3 of 5)
 }
 
 /** Rows not written yet and without a page in the store. */
