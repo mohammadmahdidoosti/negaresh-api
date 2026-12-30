@@ -417,6 +417,8 @@ test("services batch: main keyword, same topic, searches, order, kind", async ()
   assert.equal(ins.kind, "repair");
   assert.equal(ins.onsite, true);
   assert.equal(ins.slug, "نصب-دوش-اضطراری");
+  const { srvSlug } = m;
+  assert.equal(srvSlug("تعمیر فلاش تانک و فلوتر توالت فرنگی"), "تعمیر-فلاش-تانک-فلوتر-توالت-فرنگی");
 });
 
 test("services daily window: 03:30–03:59 Tehran once a day", async () => {

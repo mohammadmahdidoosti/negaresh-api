@@ -7,7 +7,8 @@
  *   install / maintenance / refill pages get their own guidance so the «علامت» buttons become situations;
  * - a draft that fails QA is written once more; if it still fails nothing is saved (the row is «held»);
  * - order: most-searched first, areas taken in turn. A run is one background queue in Redis.
- * Owner's plan: a pilot of 20 published first; after the owner's yes, `srv:daily` sets how many go out each day (03:30 Tehran).
+ * Owner's plan: a pilot of 20 published first; then every row written as a draft at once, and `srv:daily` drafts
+ * published each day at 03:30 Tehran (150 a day from 31 Dec 2026).
  */
 import { gunzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
@@ -21,7 +22,7 @@ import { kv } from './store';
 import { wpSend } from './wp';
 
 export interface SrvRow { row: number; area: string; topic: string; title: string; type: string; item: string; brand: string; n: number; q: string[] }
-const K = { queue: 'srv:queue', state: 'srv:state', log: 'srv:log', lock: 'srv:lock', done: 'srv:done', held: 'srv:held', daily: 'srv:daily', dailyLast: 'srv:daily:last' };
+const K = { queue: 'srv:queue', state: 'srv:state', log: 'srv:log', lock: 'srv:lock', done: 'srv:done', held: 'srv:held', count: 'srv:count', drafts: 'srv:drafts', daily: 'srv:daily', dailyLast: 'srv:daily:last' };
 
 let rowsCache: SrvRow[] | null = null;
 export function srvRows(): SrvRow[] {
@@ -69,9 +70,14 @@ export function srvInput(r: SrvRow): ServiceInput {
     partCategories: r.item ? [r.item] : undefined,
     onsite: r.type === 'نصب' ? true : undefined,
     guide: [GUIDE[r.type] ?? '', r.type === 'نصب' ? '' : 'عبارت‌های «در محل»، «اعزام»، «ضمانت»، «گارانتی» و «نمایندگی» را اصلاً ننویس، حتی برای رد کردن؛ اگر لازم شد فقط بگو تعمیرکار همکار پس از بررسی شرایط را اعلام می‌کند.', r.brand ? `برند این صفحه: ${r.brand} (فقط همین برند را برجسته کن؛ از نمایندگی یا رسمی بودن حرف نزن).` : ''].filter(Boolean).join('\n') || undefined,
-    slug: magSlug(service),
+    slug: srvSlug(service),
     words: r.n >= 10 ? 1300 : r.n >= 4 ? 1000 : 800,
   };
+}
+
+/** Address from the main keyword: at most 6 words, «و» not counted (it is dropped). Pure. */
+export function srvSlug(service: string): string {
+  return magSlug(service.split(/\s+/).filter(w => w !== 'و').join(' '));
 }
 
 /** Most-searched first, areas in turn. Pure. */
@@ -121,8 +127,8 @@ export async function startSrv(opts: { rows?: number[]; limit?: number; publish?
   if (st && JSON.parse(st).status === 'running') throw new Error('یک اجرای صفحه‌های خدمات هنوز باز است.');
   const { pending } = await srvPending();
   const want = opts.rows?.length ? new Set(opts.rows) : null;
-  const pick = (want ? pending.filter(r => want.has(r.row)) : pending).slice(0, Math.max(1, Math.min(400, opts.limit ?? 20)));
-  await client.del([K.queue, K.log]);
+  const pick = (want ? pending.filter(r => want.has(r.row)) : pending).slice(0, Math.max(1, Math.min(1300, opts.limit ?? 20)));
+  await client.del([K.queue, K.log, K.count]);
   if (pick.length) await client.rPush(K.queue, pick.map(r => JSON.stringify(r)));
   const state = { id: new Date().toISOString(), label: opts.label ?? 'صفحه‌های خدمات', status: 'running', publish: opts.publish !== false, concurrency: Math.max(1, Math.min(8, opts.concurrency ?? 4)), maxUsd: Math.max(0.05, Math.min(20, opts.maxUsd ?? 1)), total: pick.length, done: 0, saved: 0, held: 0, failed: 0, spentUsd: 0 };
   await client.set(K.state, JSON.stringify(state));
@@ -135,7 +141,9 @@ export async function srvStatus() {
   if (!client) return null;
   const st = await client.get(K.state);
   if (st && JSON.parse(st).status === 'running' && !flag.running && !(await client.get(K.lock))) void runSrv();
-  return { running: flag.running, state: st ? JSON.parse(st) : null, queued: await client.lLen(K.queue), log: (await client.lRange(K.log, 0, 99)).map(l => JSON.parse(l)), done: await client.sCard(K.done), daily: Number((await client.get(K.daily)) ?? 0) };
+  const count = await client.hGetAll(K.count);
+  const state = st ? { ...JSON.parse(st), ...Object.fromEntries(Object.entries(count).map(([k, v]) => [k, k === 'spentUsd' ? Number(Number(v).toFixed(4)) : Number(v)])) } : null;
+  return { running: flag.running, state, drafts: await client.lLen(K.drafts), queued: await client.lLen(K.queue), log: (await client.lRange(K.log, 0, 99)).map(l => JSON.parse(l)), done: await client.sCard(K.done), daily: Number((await client.get(K.daily)) ?? 0) };
 }
 
 /** Put rows back in the queue of pending rows (e.g. held ones after a prompt fix). */
@@ -185,7 +193,7 @@ async function runSrv() {
       for (;;) {
         const s = await read();
         if (s.status !== 'running') return;
-        if (s.spentUsd >= s.maxUsd) {
+        if (Number((await client.hGet(K.count, 'spentUsd')) ?? 0) >= s.maxUsd) {
           s.status = 'paused';
           await client.set(K.state, JSON.stringify(s));
           return;
@@ -210,11 +218,10 @@ async function runSrv() {
         const usd = Number((usageSummary(ctx.runId) as { knownCostUsd?: number }).knownCostUsd ?? 0) || 0.004;
         entry.outcome = outcome;
         entry.sec = Math.round((Date.now() - before) / 1000);
-        const cur = await read();
-        cur.done += 1;
-        cur[outcome] = (cur[outcome] ?? 0) + 1;
-        cur.spentUsd = Number((cur.spentUsd + usd).toFixed(5));
-        await client.set(K.state, JSON.stringify(cur));
+        await client.hIncrBy(K.count, 'done', 1);
+        await client.hIncrBy(K.count, outcome, 1);
+        await client.hIncrByFloat(K.count, 'spentUsd', usd);
+        if (outcome === 'saved' && !s.publish && entry.id) await client.rPush(K.drafts, String(entry.id));
         await client.lPush(K.log, JSON.stringify(entry));
         await client.lTrim(K.log, 0, 1999);
       }
@@ -233,7 +240,8 @@ async function runSrv() {
   }
 }
 
-/** Daily run (03:30 Tehran) once the owner sets `srv:daily` > 0; stops by itself when nothing is left. */
+/** Daily publishing (owner, 30 Dec 2026: «همه رو الان بنویس ببر پیش‌نویس ولی انتشار بگذار روزانه»): at 03:30 Tehran
+ * the next `srv:daily` drafts written by the batch (in writing order: most-searched first, areas in turn) go live. */
 export function srvDailyDue(now: number, last: string | null): boolean {
   const t = new Date(now + 3.5 * 3600_000);
   if (t.getUTCHours() !== 3 || t.getUTCMinutes() < 30) return false;
@@ -248,6 +256,24 @@ export async function setSrvDaily(n: number) {
   return v;
 }
 
+/** Publish the next n batch drafts; returns what went live. */
+export async function publishSrvDrafts(n: number) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  const out: Array<{ id: number; ok: boolean; link?: string }> = [];
+  for (let i = 0; i < n; i++) {
+    const id = await client.lPop(K.drafts);
+    if (!id) break;
+    const r = await wpSend<{ link?: string }>(`/wp-json/wp/v2/services/${id}`, { status: 'publish' });
+    const ok = r.status === 200;
+    if (!ok && r.status !== 404) await client.rPush(K.drafts, id);
+    out.push({ id: Number(id), ok, link: r.data?.link ? decodeURI(r.data.link) : undefined });
+  }
+  await client.lPush('srv:published', JSON.stringify({ at: new Date().toISOString(), n: out.filter(o => o.ok).length }));
+  await client.lTrim('srv:published', 0, 99);
+  return out;
+}
+
 export function startSrvSchedule(): void {
   const g2 = globalThis as { __negareshSrvTimer?: unknown };
   if (g2.__negareshSrvTimer) return;
@@ -258,10 +284,9 @@ export function startSrvSchedule(): void {
       const n = Number((await client.get(K.daily)) ?? 0);
       if (!(n > 0) || !srvDailyDue(Date.now(), await client.get(K.dailyLast))) return;
       if (!(await client.set('srv:daily:lock', '1', { NX: true, EX: 3 * 3600 }))) return;
-      const day = new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10);
-      await client.set(K.dailyLast, day);
-      const r = await startSrv({ limit: n, publish: true, concurrency: 6, maxUsd: Math.max(0.3, n * 0.01), label: `انتشار روزانهٔ خدمات ${day}` });
-      console.log('[srv-daily]', r.total);
+      await client.set(K.dailyLast, new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10));
+      const r = await publishSrvDrafts(n);
+      console.log('[srv-daily] published', r.filter(x => x.ok).length);
     } catch (error) {
       console.error('[srv-daily]', error);
     }
