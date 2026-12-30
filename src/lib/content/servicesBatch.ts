@@ -218,16 +218,20 @@ export async function stopSrv() {
 }
 
 let pageCache: { at: number; pages: Awaited<ReturnType<typeof listServices>> } | null = null;
-async function parentOf(slug: string): Promise<number | null> {
+async function parentOf(slugs: string[]): Promise<number | null> {
   if (!pageCache || Date.now() - pageCache.at > 10 * 60_000) pageCache = { at: Date.now(), pages: await listServices() };
-  const p = pageCache.pages.find(x => x.slug === slug && x.parent === 0) ?? pageCache.pages.find(x => x.slug === slug);
-  return p?.id ?? null;
+  for (const slug of slugs) {
+    const p = pageCache.pages.find(x => x.slug === slug && x.parent === 0) ?? pageCache.pages.find(x => x.slug === slug);
+    if (p) return p.id;
+  }
+  return null;
 }
 
 async function writeOne(r: SrvRow, publish: boolean, force = false) {
   const input = srvInput(r);
   if (r.city && r.parentSlug) {
-    const parent = await parentOf(r.parentSlug);
+    // pages written before 30 Dec 13:00 counted «و» in their 6-word address
+    const parent = await parentOf([r.parentSlug, magSlug(srvService(r))]);
     if (!parent) return { outcome: 'held' as const, issues: [`صفحهٔ مادر «${r.parentSlug}» پیدا نشد`] };
     input.parent = parent;
   }
