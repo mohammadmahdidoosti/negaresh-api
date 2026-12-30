@@ -21,7 +21,7 @@ import { kv } from './store';
 import { wpSend } from './wp';
 
 export interface SrvRow { row: number; area: string; topic: string; title: string; type: string; item: string; brand: string; n: number; q: string[] }
-const K = { queue: 'srv:queue', state: 'srv:state', log: 'srv:log', lock: 'srv:lock', done: 'srv:done', daily: 'srv:daily', dailyLast: 'srv:daily:last' };
+const K = { queue: 'srv:queue', state: 'srv:state', log: 'srv:log', lock: 'srv:lock', done: 'srv:done', held: 'srv:held', daily: 'srv:daily', dailyLast: 'srv:daily:last' };
 
 let rowsCache: SrvRow[] | null = null;
 export function srvRows(): SrvRow[] {
@@ -138,6 +138,16 @@ export async function srvStatus() {
   return { running: flag.running, state: st ? JSON.parse(st) : null, queued: await client.lLen(K.queue), log: (await client.lRange(K.log, 0, 99)).map(l => JSON.parse(l)), done: await client.sCard(K.done), daily: Number((await client.get(K.daily)) ?? 0) };
 }
 
+/** Put rows back in the queue of pending rows (e.g. held ones after a prompt fix). */
+export async function retrySrv(rows: number[]) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  if (!rows.length) return 0;
+  await client.sRem(K.done, rows.map(String));
+  await client.hDel(K.held, rows.map(String));
+  return rows.length;
+}
+
 export async function stopSrv() {
   const client = await kv();
   if (!client) return null;
@@ -191,7 +201,8 @@ async function runSrv() {
           const out = await writeOne(r, s.publish);
           Object.assign(entry, out);
           outcome = out.outcome;
-          await client.sAdd(K.done, String(r.row));
+          // A held row gets one more run later (prompt fixes land between runs); after two holds it stays out.
+          if (out.outcome === 'saved' || (await client.hIncrBy(K.held, String(r.row), 1)) >= 2) await client.sAdd(K.done, String(r.row));
         } catch (error) {
           entry.error = (error instanceof Error ? error.message : String(error)).slice(0, 200);
         }

@@ -1,10 +1,10 @@
 /**
  * Every khadamat page from the services sheet (see servicesBatch.ts).
  * GET: run status; GET ?pending=1: how many rows are left, already have a page, or are done.
- * POST { action: "start", limit?, rows?, publish?, concurrency?, maxUsd?, label? } | { action: "stop" } | { action: "daily", n }.
+ * POST { action: "start", limit?, rows?, publish?, concurrency?, maxUsd?, label? } | { action: "stop" } | { action: "retry", rows } | { action: "daily", n }.
  */
 import { requireApiKey } from '@/lib/api/auth';
-import { setSrvDaily, srvPending, srvStatus, startSrv, stopSrv } from '@/lib/content/servicesBatch';
+import { retrySrv, setSrvDaily, srvPending, srvStatus, startSrv, stopSrv } from '@/lib/content/servicesBatch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,6 +30,7 @@ export async function POST(request: Request) {
   const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   try {
     if (b.action === 'stop') return Response.json({ ok: true, state: await stopSrv() });
+    if (b.action === 'retry') return Response.json({ ok: true, retried: await retrySrv(Array.isArray(b.rows) ? b.rows.map(Number).filter(n => n > 0) : []) });
     if (b.action === 'daily') return Response.json({ ok: true, daily: await setSrvDaily(Number(b.n) || 0) });
     if (b.action === 'start') {
       const rows = Array.isArray(b.rows) ? b.rows.map(Number).filter(n => n > 0) : undefined;
