@@ -8,7 +8,7 @@
  * - draft:   the same page saved as a DRAFT `cs_service` in the store (refused when QA fails). Nothing is published.
  */
 import { requireApiKey } from '@/lib/api/auth';
-import { draft, inspect, preview, type ServiceFormField, type ServiceInput } from '@/lib/content/services';
+import { draft, inspect, listServices, preview, type ServiceFormField, type ServiceInput } from '@/lib/content/services';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -78,7 +78,9 @@ function parseServiceInput(b: Record<string, unknown>): ServiceInput | string {
 export async function GET(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
-  const id = Number(new URL(request.url).searchParams.get('id'));
+  const u = new URL(request.url);
+  if (u.searchParams.get('list')) return Response.json({ ok: true, pages: await listServices() }, { headers: { 'Cache-Control': 'no-store' } });
+  const id = Number(u.searchParams.get('id'));
   if (!(id > 0)) return fail(400, 'bad_request', 'id لازم است.');
   try {
     return Response.json({ ok: true, page: await inspect(id) }, { headers: { 'Cache-Control': 'no-store' } });

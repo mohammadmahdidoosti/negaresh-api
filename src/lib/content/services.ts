@@ -486,3 +486,26 @@ export async function inspect(id: number) {
   const meta = Object.fromEntries(Object.entries(d.meta ?? {}).filter(([k]) => k.startsWith('cs_srv_')));
   return { id: d.id, slug: decodeURIComponent(d.slug), status: d.status, link: decodeURI(d.link), parent: d.parent ?? 0, title: d.title.raw ?? '', excerpt: d.excerpt.raw ?? '', contentChars: (d.content.raw ?? '').length, meta, previewUrl: previewUrl(d.id) };
 }
+
+/** Every service page in the store (read-only): id, kind, slug, status, title, text length, FAQ count, link. */
+export async function listServices() {
+  type P = { id: number; slug: string; status: string; link: string; parent?: number; title: { raw?: string }; content: { raw?: string }; meta?: Record<string, unknown> };
+  const out: Array<{ id: number; kind: string; slug: string; status: string; parent: number; title: string; chars: number; faq: number; negaresh: boolean; link: string }> = [];
+  for (let page = 1; page <= 20; page++) {
+    const r = await wpGet<P[]>(`/wp-json/wp/v2/services?status=any&context=edit&per_page=100&page=${page}&_fields=id,slug,status,link,parent,title,content,meta`);
+    if (r.status !== 200 || !Array.isArray(r.data) || !r.data.length) break;
+    for (const d of r.data) {
+      const raw = d.content.raw ?? '';
+      let faq = 0;
+      try {
+        const f = d.meta?.cs_srv_faq;
+        faq = (Array.isArray(f) ? f : JSON.parse(String(f || '[]'))).length;
+      } catch {
+        /* not JSON */
+      }
+      out.push({ id: d.id, kind: String(d.meta?.cs_srv_kind ?? ''), slug: decodeURIComponent(d.slug), status: d.status, parent: d.parent ?? 0, title: d.title.raw ?? '', chars: raw.replace(/<[^>]+>/g, '').length, faq, negaresh: raw.includes('negaresh:service'), link: decodeURI(d.link) });
+    }
+    if (r.data.length < 100) break;
+  }
+  return out;
+}

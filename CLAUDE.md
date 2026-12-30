@@ -13,3 +13,41 @@
 - `SITE_URL` / `NEXT_PUBLIC_SITE_URL` are Negaresh's own address (NEXT_PUBLIC needs a rebuild to change). Products are read from `STORE_URL` (default https://caravansanat.com), never from `SITE_URL`.
 - Storage: Redis 7 with persistence (`REDIS_URL`) for content results; `LLM_USAGE_DB=/data/usage.sqlite` on a persistent volume. Nightly backups (server 7 days, Google Drive 14 days).
 - The `product-crawler` repository is out of scope here.
+
+# Working with the owner
+
+- Always reply in Persian. Never put secrets in chat or ask for keys: the Negaresh API key is read inside the browser (`/api/panel/connection` → `apiKey`) and never reaches the sandbox; the store's `X-Caravan-Key` stays server-side. The owner types every password and solves every captcha.
+- Search Console actions, permanent deletions and bulk writes to store pages need the owner's explicit yes. Moving WordPress posts to the trash is reversible and was approved case by case. Don't scrape Google (WebSearch is fine).
+- Don't create new spreadsheets unless the owner asks; add tabs to existing ones. Large data goes in through the Sheets connector or an .xlsx copied in as a tab (temporary file trashed afterwards).
+- Docker on the VPS: old Negaresh images (`ygls163d0a39gzsiucqy6ytk`) may be removed, keeping only the running one. Don't remove other projects' images.
+- Screen topics before writing: what we would delete later, we don't write in the first place (cost). All LLM jobs use deepseek/deepseek-v4.1-flash-1214 through OpenRouter; when the key's credit runs out every job fails with «اعتبار قابل استفاده یا سقف هزینه کلید API کافی نیست».
+
+# Content rules (all writers)
+
+- Caravansanat is a marketplace (≈241k products, ≈48k categories, 47 active sellers), not a dealer, workshop or fleet. Never write «نمایندگی»/«نماینده رسمی» as a claim, «مجاز», «رسمی», «بهترین», «کارگاه ما», «ناوگان ما», «همان روز», «فوری», «اورجینال» (write «اصلی»); no price, discount or warranty promises.
+- Magazine exceptions: «بهترین» only as the reader's question (heading/FAQ), never as a store claim; «مجاز/فوری» only in the technical sense, never next to selling words.
+- Landing pages: «نمایندگی X در شهر Y» only as the reader's question, without the store's name in that sentence; «رسمی» and «تضمین» never. The verified seller badge is «نماینده برند X».
+
+# What runs where (Dec 2026)
+
+- Store: caravansanat.com (WooCommerce). Subdomains: `khadamat.caravansanat.com` (repair / services / rent, 146 URLs, sitemap in GSC) and `blog.caravansanat.com` («مجله کاروان صنعت», cs_mag, sitemap in GSC). The GSC domain property covers both.
+- Magazine (`src/lib/content/mag.ts`, `/api/v1/blog/mag`): rows from `data/mag-articles.json.gz` (9,841, sheet «مقاله‌ها»); screened first (`mag:screen` in Redis: keep / reject / aside), then written and published by the daily schedule at 05:00 Tehran (`MAG_DAILY`, default 30). Author is the WP user `negaresh`; slug ≤6 words; meta `rank_math_*`, `cs_mag_faq` (array of {q,a}), `cs_mag_shop_cat`.
+- Crawl text (`src/lib/content/crawl.ts`): nightly 02:00 Tehran from the crawl sheet (columns E, J, K, O, P) via the service account; `resetTries` re-queues held items.
+- Category impressions sync to the store: weekly, Friday 03:00 Tehran (28 days).
+- Service pages (`src/lib/content/services.ts`, `/api/v1/services/drafts`): repair / fabrication / rental, saved as drafts in the store's `services` REST base; `GET ?list=1` lists every page.
+- Dealer / maker landings (`src/lib/content/landing.ts`, `/api/v1/landing`): `ks/v1/landing/{brand|maker}/{term_id}`; a page is indexed from 3 sellers. Ronix (15719) written and live 9 Dey 1405; `sitemap-dealers.xml` submitted the same day. Kaveh 15951 (1 seller), Morvarid 38090 (0) wait.
+- Morning report scheduled task (09:13 Tehran) covers the magazine and crawl text. GSC crawl-stats comparison reminder on 5 Bahman.
+
+# Sheets
+
+- Actions: `1U1drx0OqEiMQkOYwlJKCvoUaIMvExvRHKzJp6ayILrk` (opportunities 1–9; tabs 7–9 also copied to the dealer sheet).
+- Dealers, distributors and makers: `1VaAnysuMKZ3mQp-2Tl1woBxaA4M4sUOy9Q5yT6gYQrg` — «پایش صفحه‌ها» (weekly GSC numbers per landing), «نمایندگی برند», «تولیدکننده», «پخش», «نامزدها» (pages short of 3 sellers).
+- Services: `1vQOCx3_P9ZdE7ZMJ2iJEmSUqt24vBJmzg8nOoxuSYeA` (incl. «اجاره — اقدام»).
+- Informational: `1UJrV7LWrqm8h-aIZAsyJ_goxKB0lj_TZi1pO9qvb7ZE` — «غربال مجله» (screen verdict per magazine row).
+
+# Decisions so far
+
+- Rent / repair / services moved to the khadamat subdomain and the blog to the blog subdomain (Dey 1405); main header shows «مجله», «وبلاگ» hidden.
+- Seller roles: dealer and maker pages start with brands that already have 3+ sellers; recruit the rest (tab «نامزدها»).
+- Redis prune was offered and declined for now («نه همین اوکی فعلا»).
+- Next: finish every khadamat page, then raise the magazine rate to finish the screened rows within three months.
