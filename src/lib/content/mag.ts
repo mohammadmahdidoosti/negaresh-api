@@ -343,7 +343,7 @@ export async function startMag(opts: { rows?: number[]; pilot?: number; limit?: 
   }
   await client.del([K.queue, K.log]);
   if (pick.length) await client.rPush(K.queue, pick.map(r => JSON.stringify(r)));
-  const state = { id: new Date().toISOString(), label: opts.label ?? 'مجله', status: 'running', publish: opts.status === 'publish', concurrency: Math.max(1, Math.min(8, opts.concurrency ?? 4)), maxUsd: Math.max(0.05, Math.min(40, opts.maxUsd ?? 1)), total: pick.length, done: 0, saved: 0, held: 0, failed: 0, spentUsd: 0 };
+  const state = { id: new Date().toISOString(), label: opts.label ?? 'مجله', status: 'running', publish: opts.status === 'publish', concurrency: Math.max(1, Math.min(24, opts.concurrency ?? 4)), maxUsd: Math.max(0.05, Math.min(40, opts.maxUsd ?? 1)), total: pick.length, done: 0, saved: 0, held: 0, failed: 0, spentUsd: 0 };
   await client.set(K.state, JSON.stringify(state));
   void runMag();
   return { ...state, rows: pick.map(r => ({ row: r.row, site: r.site, title: r.title, intent: r.intent })) };
