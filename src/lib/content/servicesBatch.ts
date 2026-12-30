@@ -1,0 +1,249 @@
+/**
+ * Every khadamat page (owner, 30 Dec 2026: «همهٔ ۱٬۲۷۴ موضوع»). Rows of the services sheet's «صفحه‌های خدمت» tab
+ * (data/service-pages.json.gz: area, topic, title, type, item, brand, searches) are written with the service writer
+ * (services.ts draft(): partner-technician copy and its QA) and published on khadamat.caravansanat.com.
+ * - a row whose topic already has a page in the store is skipped (title words compared with every existing page);
+ * - «ساخت و تولید سفارشی» rows are fabrication pages (/services/), every other type a repair-style page (/repair/);
+ *   install / maintenance / refill pages get their own guidance so the «علامت» buttons become situations;
+ * - a draft that fails QA is written once more; if it still fails nothing is saved (the row is «held»);
+ * - order: most-searched first, areas taken in turn. A run is one background queue in Redis.
+ * Owner's plan: a pilot of 20 published first; after the owner's yes, `srv:daily` sets how many go out each day (03:30 Tehran).
+ */
+import { gunzipSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { createExecutionContext } from '@/lib/humanizer';
+import { usageSummary } from '@/lib/usage-ledger';
+import { magSlug } from './mag';
+import { draft, listServices, type ServiceInput } from './services';
+import { norm } from './taxonomy';
+import { kv } from './store';
+import { wpSend } from './wp';
+
+export interface SrvRow { row: number; area: string; topic: string; title: string; type: string; item: string; brand: string; n: number; q: string[] }
+const K = { queue: 'srv:queue', state: 'srv:state', log: 'srv:log', lock: 'srv:lock', done: 'srv:done', daily: 'srv:daily', dailyLast: 'srv:daily:last' };
+
+let rowsCache: SrvRow[] | null = null;
+export function srvRows(): SrvRow[] {
+  rowsCache ??= JSON.parse(gunzipSync(readFileSync(path.join(process.cwd(), 'data', 'service-pages.json.gz'))).toString('utf8')) as SrvRow[];
+  return rowsCache;
+}
+
+/** The page's main keyword: the sheet title without its bracketed list. Pure. */
+export function srvService(r: Pick<SrvRow, 'title'>): string {
+  return r.title.replace(/\s*[(（][^)）]*[)）]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+const words = (s: string) => new Set(norm(s).replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(w => w.length > 1 && w !== 'و'));
+/** Share of the larger title's words found in the other (0..1): «تعمیر پکیج» vs «تعمیر پکیج بوتان» is 0.67. Pure. */
+export function sameTopic(a: string, b: string): number {
+  const x = words(a);
+  const y = words(b);
+  if (!x.size || !y.size) return 0;
+  let n = 0;
+  for (const w of x) if (y.has(w)) n++;
+  return n / Math.max(x.size, y.size);
+}
+
+const SKIP_Q = /(آموزش|نحوه|فیلم|ویدیو|ویدئو|دانلود|\bpdf\b|کلیپ)/i;
+/** Searches worth answering on a service page (DIY lessons and videos belong to articles). Pure. */
+export function srvSearches(q: string[]): string[] {
+  const ok = q.filter(x => !SKIP_Q.test(x));
+  return (ok.length ? ok : q).slice(0, 30);
+}
+
+const GUIDE: Record<string, string> = {
+  'نصب': 'این صفحهٔ «نصب» است و نصب ذاتاً در محل مشتری انجام می‌شود. بخش‌های «علامت» را به شکل موقعیت یا نیاز نصب بنویس (مثلاً «روی دیوار بتنی» یا «جایگزین دستگاه قدیمی»): در جدول، ستون اول «نکتهٔ نصب»، ستون دوم «چرا مهم است» و ستون سوم «خودتان» یا «کار نصاب». بخش «عوامل مؤثر بر هزینهٔ نصب» (بدون عدد) و «پیش از آمدن نصاب چه آماده کنید» را بنویس.',
+  'سرویس و نگهداری': 'این صفحهٔ «سرویس و نگهداری» است. بخش‌های «علامت» نشانه‌هایی است که می‌گوید وقت سرویس رسیده (مثل «صدای غیرعادی» یا «افت فشار»). یک بخش «چه کارهایی در سرویس انجام می‌شود» و یک بخش «هر چند وقت یک بار» (با «معمولاً»، بدون قول) بنویس.',
+  'شارژ و پر کردن': 'این صفحهٔ «شارژ و پر کردن» است. بخش‌های «علامت» نشانه‌های نیاز به شارژ است. نکته‌های ایمنی را صریح بنویس و کارهای پرخطر را به همکار بسپار.',
+  'سایر': 'خدمت را دقیق از روی جست‌وجوها بشناس و بخش‌های «علامت» را مشکل‌ها یا نیازهای واقعی همین خدمت بنویس.',
+};
+
+export function srvInput(r: SrvRow): ServiceInput {
+  const service = srvService(r);
+  const fab = r.type === 'ساخت و تولید سفارشی';
+  return {
+    kind: fab ? 'fabrication' : 'repair',
+    service,
+    keywords: srvSearches(r.q).map(q => ({ q })),
+    partCategories: r.item ? [r.item] : undefined,
+    onsite: r.type === 'نصب' ? true : undefined,
+    guide: [GUIDE[r.type] ?? '', r.brand ? `برند این صفحه: ${r.brand} (فقط همین برند را برجسته کن؛ از نمایندگی یا رسمی بودن حرف نزن).` : ''].filter(Boolean).join('\n') || undefined,
+    slug: magSlug(service),
+    words: r.n >= 10 ? 1300 : r.n >= 4 ? 1000 : 800,
+  };
+}
+
+/** Most-searched first, areas in turn. Pure. */
+export function srvOrder(rows: SrvRow[]): SrvRow[] {
+  const by = new Map<string, SrvRow[]>();
+  for (const r of [...rows].sort((a, b) => b.n - a.n)) by.set(r.area, [...(by.get(r.area) ?? []), r]);
+  const lists = [...by.values()];
+  const out: SrvRow[] = [];
+  for (let i = 0; out.length < rows.length; i++) for (const l of lists) if (l[i]) out.push(l[i]);
+  return out;
+}
+
+/** Rows not written yet and without a page in the store. */
+export async function srvPending() {
+  const client = await kv();
+  const done = new Set(client ? (await client.sMembers(K.done)).map(Number) : []);
+  const pages = await listServices();
+  const titles = pages.map(p => p.title);
+  const exists: SrvRow[] = [];
+  const pending: SrvRow[] = [];
+  for (const r of srvRows()) {
+    if (done.has(r.row)) continue;
+    const s = srvService(r);
+    if (titles.some(t => sameTopic(s, t) >= 0.8)) exists.push(r);
+    else pending.push(r);
+  }
+  return { pending: srvOrder(pending), exists, done: done.size, pages: pages.length };
+}
+
+const g = globalThis as { __negareshSrv?: { running: boolean } };
+const flag = (g.__negareshSrv ??= { running: false });
+
+export async function startSrv(opts: { rows?: number[]; limit?: number; publish?: boolean; concurrency?: number; maxUsd?: number; label?: string }) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  const st = await client.get(K.state);
+  if (st && JSON.parse(st).status === 'running') throw new Error('یک اجرای صفحه‌های خدمات هنوز باز است.');
+  const { pending } = await srvPending();
+  const want = opts.rows?.length ? new Set(opts.rows) : null;
+  const pick = (want ? pending.filter(r => want.has(r.row)) : pending).slice(0, Math.max(1, Math.min(400, opts.limit ?? 20)));
+  await client.del([K.queue, K.log]);
+  if (pick.length) await client.rPush(K.queue, pick.map(r => JSON.stringify(r)));
+  const state = { id: new Date().toISOString(), label: opts.label ?? 'صفحه‌های خدمات', status: 'running', publish: opts.publish !== false, concurrency: Math.max(1, Math.min(8, opts.concurrency ?? 4)), maxUsd: Math.max(0.05, Math.min(20, opts.maxUsd ?? 1)), total: pick.length, done: 0, saved: 0, held: 0, failed: 0, spentUsd: 0 };
+  await client.set(K.state, JSON.stringify(state));
+  void runSrv();
+  return { ...state, rows: pick.map(r => ({ row: r.row, area: r.area, title: r.title, type: r.type, n: r.n })) };
+}
+
+export async function srvStatus() {
+  const client = await kv();
+  if (!client) return null;
+  const st = await client.get(K.state);
+  if (st && JSON.parse(st).status === 'running' && !flag.running && !(await client.get(K.lock))) void runSrv();
+  return { running: flag.running, state: st ? JSON.parse(st) : null, queued: await client.lLen(K.queue), log: (await client.lRange(K.log, 0, 99)).map(l => JSON.parse(l)), done: await client.sCard(K.done), daily: Number((await client.get(K.daily)) ?? 0) };
+}
+
+export async function stopSrv() {
+  const client = await kv();
+  if (!client) return null;
+  const st = await client.get(K.state);
+  if (!st) return null;
+  const s = JSON.parse(st);
+  if (s.status === 'running') s.status = 'stopped';
+  await client.set(K.state, JSON.stringify(s));
+  return s;
+}
+
+async function writeOne(r: SrvRow, publish: boolean) {
+  const input = srvInput(r);
+  let out = await draft(input);
+  if (!out.saved) out = await draft(input);
+  if (!out.saved) return { outcome: 'held' as const, issues: out.qa.checks.filter(c => c.level === 'fail').map(c => `${c.name}${c.detail ? `: ${c.detail}` : ''}`) };
+  let published = false;
+  if (publish) {
+    const p = await wpSend<{ link?: string }>(`/wp-json/wp/v2/services/${out.draftId}`, { status: 'publish' });
+    published = p.status === 200;
+  }
+  return { outcome: 'saved' as const, id: out.draftId, published, qa: out.qa.level, words: out.qa.words, slug: input.slug };
+}
+
+async function runSrv() {
+  if (flag.running) return;
+  const client = await kv();
+  if (!client) return;
+  if (!(await client.set(K.lock, '1', { NX: true, EX: 120 }))) return;
+  flag.running = true;
+  const renew = setInterval(() => void client.expire(K.lock, 120).catch(() => undefined), 40_000);
+  try {
+    const read = async () => JSON.parse((await client.get(K.state)) ?? '{}');
+    const worker = async () => {
+      for (;;) {
+        const s = await read();
+        if (s.status !== 'running') return;
+        if (s.spentUsd >= s.maxUsd) {
+          s.status = 'paused';
+          await client.set(K.state, JSON.stringify(s));
+          return;
+        }
+        const raw = await client.lPop(K.queue);
+        if (!raw) return;
+        const r = JSON.parse(raw) as SrvRow;
+        const before = Date.now();
+        const entry: Record<string, unknown> = { at: new Date().toISOString(), row: r.row, title: r.title, type: r.type };
+        let outcome = 'failed';
+        const ctx = createExecutionContext();
+        try {
+          const out = await writeOne(r, s.publish);
+          Object.assign(entry, out);
+          outcome = out.outcome;
+          await client.sAdd(K.done, String(r.row));
+        } catch (error) {
+          entry.error = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+        }
+        // draft() runs its own contexts; the ledger total for the run is read back by the state's spentUsd below.
+        const usd = Number((usageSummary(ctx.runId) as { knownCostUsd?: number }).knownCostUsd ?? 0) || 0.004;
+        entry.outcome = outcome;
+        entry.sec = Math.round((Date.now() - before) / 1000);
+        const cur = await read();
+        cur.done += 1;
+        cur[outcome] = (cur[outcome] ?? 0) + 1;
+        cur.spentUsd = Number((cur.spentUsd + usd).toFixed(5));
+        await client.set(K.state, JSON.stringify(cur));
+        await client.lPush(K.log, JSON.stringify(entry));
+        await client.lTrim(K.log, 0, 1999);
+      }
+    };
+    const s = await read();
+    await Promise.all(Array.from({ length: s.concurrency ?? 4 }, () => worker()));
+    const end = await read();
+    if (end.status === 'running' && (await client.lLen(K.queue)) === 0) {
+      end.status = 'done';
+      await client.set(K.state, JSON.stringify(end));
+    }
+  } finally {
+    clearInterval(renew);
+    flag.running = false;
+    await client.del(K.lock).catch(() => undefined);
+  }
+}
+
+/** Daily run (03:30 Tehran) once the owner sets `srv:daily` > 0; stops by itself when nothing is left. */
+export function srvDailyDue(now: number, last: string | null): boolean {
+  const t = new Date(now + 3.5 * 3600_000);
+  if (t.getUTCHours() !== 3 || t.getUTCMinutes() < 30) return false;
+  return last !== t.toISOString().slice(0, 10);
+}
+
+export async function setSrvDaily(n: number) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  const v = Math.max(0, Math.min(400, Math.round(n)));
+  await client.set(K.daily, String(v));
+  return v;
+}
+
+export function startSrvSchedule(): void {
+  const g2 = globalThis as { __negareshSrvTimer?: unknown };
+  if (g2.__negareshSrvTimer) return;
+  const tick = async () => {
+    try {
+      const client = await kv();
+      if (!client) return;
+      const n = Number((await client.get(K.daily)) ?? 0);
+      if (!(n > 0) || !srvDailyDue(Date.now(), await client.get(K.dailyLast))) return;
+      if (!(await client.set('srv:daily:lock', '1', { NX: true, EX: 3 * 3600 }))) return;
+      const day = new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10);
+      await client.set(K.dailyLast, day);
+      const r = await startSrv({ limit: n, publish: true, concurrency: 6, maxUsd: Math.max(0.3, n * 0.01), label: `انتشار روزانهٔ خدمات ${day}` });
+      console.log('[srv-daily]', r.total);
+    } catch (error) {
+      console.error('[srv-daily]', error);
+    }
+  };
+  g2.__negareshSrvTimer = setInterval(tick, 10 * 60_000);
+}

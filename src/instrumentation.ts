@@ -11,6 +11,8 @@ export async function register() {
   startCrawlSchedule();
   const { startMagSchedule } = await import('./lib/content/mag');
   startMagSchedule();
+  const { startSrvSchedule } = await import('./lib/content/servicesBatch');
+  startSrvSchedule();
   const { resumeBatchIfRunning } = await import('./lib/content/suggestBatch');
   void resumeBatchIfRunning();
 }

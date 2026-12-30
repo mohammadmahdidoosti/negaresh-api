@@ -1,0 +1,42 @@
+/**
+ * Every khadamat page from the services sheet (see servicesBatch.ts).
+ * GET: run status; GET ?pending=1: how many rows are left, already have a page, or are done.
+ * POST { action: "start", limit?, rows?, publish?, concurrency?, maxUsd?, label? } | { action: "stop" } | { action: "daily", n }.
+ */
+import { requireApiKey } from '@/lib/api/auth';
+import { setSrvDaily, srvPending, srvStatus, startSrv, stopSrv } from '@/lib/content/servicesBatch';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 120;
+
+export async function GET(request: Request) {
+  const denied = requireApiKey(request);
+  if (denied) return denied;
+  try {
+    if (new URL(request.url).searchParams.get('pending')) {
+      const p = await srvPending();
+      return Response.json({ ok: true, pending: p.pending.length, exists: p.exists.length, done: p.done, pages: p.pages, next: p.pending.slice(0, 30).map(r => ({ row: r.row, area: r.area, title: r.title, type: r.type, n: r.n })), existsSample: p.exists.slice(0, 40).map(r => r.title) });
+    }
+    return Response.json({ ok: true, ...(await srvStatus()) }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (error) {
+    return Response.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { status: 502 });
+  }
+}
+
+export async function POST(request: Request) {
+  const denied = requireApiKey(request);
+  if (denied) return denied;
+  const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  try {
+    if (b.action === 'stop') return Response.json({ ok: true, state: await stopSrv() });
+    if (b.action === 'daily') return Response.json({ ok: true, daily: await setSrvDaily(Number(b.n) || 0) });
+    if (b.action === 'start') {
+      const rows = Array.isArray(b.rows) ? b.rows.map(Number).filter(n => n > 0) : undefined;
+      return Response.json({ ok: true, ...(await startSrv({ rows, limit: Number(b.limit) || undefined, publish: b.publish !== false, concurrency: Number(b.concurrency) || undefined, maxUsd: Number(b.maxUsd) || undefined, label: typeof b.label === 'string' ? b.label : undefined })) });
+    }
+    return Response.json({ ok: false, error: 'action باید start، stop یا daily باشد.' }, { status: 400 });
+  } catch (error) {
+    return Response.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { status: 502 });
+  }
+}

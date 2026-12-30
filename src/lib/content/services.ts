@@ -68,6 +68,8 @@ export interface ServiceInput {
   /** Rewrite this existing DRAFT instead of creating a new one. */
   id?: number;
   words?: number;
+  /** Writing guidance for this page type (install, maintenance …); goes to the prompt, not to the owner's facts. */
+  guide?: string;
   /** Topics that have their own page (pillar-cluster): the matching section stays a short summary with a link. */
   clusters?: Array<{ name: string; url: string; covers: string }>;
   /** For a cluster page: its pillar, linked with this exact anchor text near the top. */
@@ -213,7 +215,7 @@ export function serviceMessages(input: ServiceInput, store = ''): Array<{ role: 
       content: `صفحهٔ ${kind === 'fabrication' ? 'سفارش ساخت' : kind === 'rental' ? 'اجاره' : 'خدمت'} «${input.service.trim()}» را بنویس، حدود ${target} کلمه. کلمهٔ اصلی: «${input.service.trim()}».
 این جست‌وجوهای واقعی گوگل را پوشش بده؛ هرکدام یا یک بخش ## / ### است یا یک سؤال متداول. ${kind === 'repair' ? 'جست‌وجوهای خرید قطعه را در بخش قطعه‌ها پوشش بده و جست‌وجوهای آموزشی را کوتاه' : 'جست‌وجوهای قیمت را در بخش «عوامل مؤثر بر هزینه» (بدون عدد) و جست‌وجوهای آموزشی را کوتاه پوشش بده'}:
 ${kw}
-${owner ? `\nاطلاعات صاحب سایت:\n${owner}\n` : ''}${cluster ? `\nساختار ستون و خوشه:\n${cluster}\n` : ''}${store ? `\n${store}\n` : ''}`,
+${owner ? `\nاطلاعات صاحب سایت:\n${owner}\n` : ''}${cluster ? `\nساختار ستون و خوشه:\n${cluster}\n` : ''}${input.guide?.trim() ? `\nراهنمای نوع صفحه:\n${input.guide.trim()}\n` : ''}${store ? `\n${store}\n` : ''}`,
     },
   ];
 }

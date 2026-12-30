@@ -401,3 +401,27 @@ test("mag daily publishing window: 05:xx Tehran once a day", async () => {
   assert.equal(magDailyDue(Date.parse("2026-12-29T01:40:00Z"), "2026-12-29"), false);
   assert.equal(magDailyDue(Date.parse("2026-12-29T00:40:00Z"), null), false);
 });
+
+test("services batch: main keyword, same topic, searches, order, kind", async () => {
+  const m = await jiti.import("../src/lib/content/servicesBatch.ts");
+  assert.equal(m.srvService({ title: "تعمیر آبگرمکن (ترموکوپل، بوبین و رگلاتور)" }), "تعمیر آبگرمکن");
+  assert.ok(m.sameTopic("تعمیر پمپ آب", "تعمیر پمپ آب") >= 0.75);
+  assert.ok(m.sameTopic("تعمیر پکیج بوتان", "تعمیر پکیج") < 0.8);
+  assert.ok(m.sameTopic("تعمیر موتور برق خودرو", "تعمیر موتور برق") < 0.8);
+  assert.deepEqual(m.srvSearches(["آموزش تعمیر فرز", "تعمیر فرز"]), ["تعمیر فرز"]);
+  const o = m.srvOrder([{ area: "a", n: 1 }, { area: "a", n: 9 }, { area: "b", n: 5 }]);
+  assert.deepEqual(o.map(r => r.n), [9, 5, 1]);
+  const fab = m.srvInput({ row: 2, area: "a", topic: "t", title: "خدمات CNC سنگ", type: "ساخت و تولید سفارشی", item: "", brand: "", n: 8, q: ["سی ان سی سنگ"] });
+  assert.equal(fab.kind, "fabrication");
+  const ins = m.srvInput({ row: 3, area: "a", topic: "t", title: "نصب دوش اضطراری", type: "نصب", item: "", brand: "", n: 1, q: ["نصب دوش اضطراری"] });
+  assert.equal(ins.kind, "repair");
+  assert.equal(ins.onsite, true);
+  assert.equal(ins.slug, "نصب-دوش-اضطراری");
+});
+
+test("services daily window: 03:30–03:59 Tehran once a day", async () => {
+  const { srvDailyDue } = await jiti.import("../src/lib/content/servicesBatch.ts");
+  assert.equal(srvDailyDue(Date.parse("2026-12-29T00:05:00Z"), null), true); // 03:35 Tehran
+  assert.equal(srvDailyDue(Date.parse("2026-12-29T00:05:00Z"), "2026-12-29"), false);
+  assert.equal(srvDailyDue(Date.parse("2026-12-28T23:50:00Z"), null), false); // 03:20
+});
