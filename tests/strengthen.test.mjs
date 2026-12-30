@@ -480,3 +480,26 @@ test("mag: bulk pick does not repeat a topic already written", async () => {
   const rows = [r(2, "الف", "تعمیر شیر آب", 9), r(3, "الف", "تعمیر شیر آب ساده", 5), r(4, "الف", "انتخاب پمپ", 7)];
   assert.deepEqual(pickBulk(rows, [], new Set([2]), new Set([2, 3, 4]), 10).map(x => x.row), [4]);
 });
+
+test("services: city pages only with two or more searches naming the city; rentals as their own pages", async () => {
+  const m = await jiti.import("../src/lib/content/servicesBatch.ts");
+  const base = { area: "a", topic: "t", type: "تعمیر", item: "", brand: "", n: 4 };
+  const rows = [
+    { ...base, row: 2, title: "تعمیر کولر گازی", q: ["تعمیر کولر گازی تهران", "تعمیر کولر گازی در تهران", "تعمیر کولر گازی کرج", "تعمیر کولر گازی"] },
+    { ...base, row: 3, title: "تعمیر یخچال", q: ["تعمیر یخچال تهران", "تعمیر یخچال"] },
+  ];
+  const c = m.cityRows(rows);
+  assert.equal(c.length, 1);
+  assert.equal(c[0].city, "تهران");
+  assert.equal(c[0].parentSlug, "تعمیر-کولر-گازی");
+  assert.deepEqual(c[0].q, ["تعمیر کولر گازی تهران", "تعمیر کولر گازی در تهران", "تعمیر کولر گازی"]);
+  const ci = m.srvInput(c[0]);
+  assert.equal(ci.city, "تهران");
+  assert.equal(ci.slug, "تهران");
+  const rent = m.srvInput({ ...base, row: 200001, title: "اجاره حدیده برقی", type: "اجاره", kind: "rental", parent: 743746, q: ["اجاره حدیده برقی ۳ اینچ"] });
+  assert.equal(rent.kind, "rental");
+  assert.equal(rent.slug, "حدیده-برقی");
+  assert.equal(rent.parent, 743746);
+  const all = m.srvRows();
+  assert.ok(all.some(r => r.kind === "rental") && all.some(r => r.city));
+});

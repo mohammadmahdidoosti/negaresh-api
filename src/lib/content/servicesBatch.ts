@@ -22,12 +22,42 @@ import { norm } from './taxonomy';
 import { kv } from './store';
 import { wpSend } from './wp';
 
-export interface SrvRow { row: number; area: string; topic: string; title: string; type: string; item: string; brand: string; n: number; q: string[] }
+export interface SrvRow {
+  row: number; area: string; topic: string; title: string; type: string; item: string; brand: string; n: number; q: string[];
+  /** Rental pages (data/rental-pages.json): kind and the rental pillar they hang under. */
+  kind?: 'rental';
+  parent?: number;
+  /** City pages: the city, and the address of the service page they hang under. */
+  city?: string;
+  parentSlug?: string;
+}
 const K = { queue: 'srv:queue', state: 'srv:state', log: 'srv:log', lock: 'srv:lock', done: 'srv:done', held: 'srv:held', count: 'srv:count', drafts: 'srv:drafts', daily: 'srv:daily', auto: 'srv:auto', dailyLast: 'srv:daily:last' };
+
+/**
+ * City pages (owner, 30 Dec 2026: Tehran and Karaj): a sheet row gets its own city page only when at least two of its
+ * real searches name the city (one search is not a separate intent). The city searches lead, the rest give context. Pure.
+ */
+export const SRV_CITIES = ['تهران', 'کرج'] as const;
+export function cityRows(rows: SrvRow[]): SrvRow[] {
+  const out: SrvRow[] = [];
+  for (const r of rows) {
+    if (r.kind || r.city) continue;
+    SRV_CITIES.forEach((city, i) => {
+      const hits = r.q.filter(q => q.includes(city));
+      if (hits.length < 2) return;
+      out.push({ ...r, row: 100000 + r.row * 10 + i + 1, city, parentSlug: srvSlug(srvService(r)), n: hits.length, q: [...hits, ...r.q.filter(q => !hits.includes(q) && !SRV_CITIES.some(c => q.includes(c)))].slice(0, 30) });
+    });
+  }
+  return out;
+}
 
 let rowsCache: SrvRow[] | null = null;
 export function srvRows(): SrvRow[] {
-  rowsCache ??= JSON.parse(gunzipSync(readFileSync(path.join(process.cwd(), 'data', 'service-pages.json.gz'))).toString('utf8')) as SrvRow[];
+  if (!rowsCache) {
+    const sheet = JSON.parse(gunzipSync(readFileSync(path.join(process.cwd(), 'data', 'service-pages.json.gz'))).toString('utf8')) as SrvRow[];
+    const rent = JSON.parse(readFileSync(path.join(process.cwd(), 'data', 'rental-pages.json'), 'utf8')) as SrvRow[];
+    rowsCache = [...sheet, ...rent, ...cityRows(sheet)];
+  }
   return rowsCache;
 }
 
@@ -64,6 +94,17 @@ const GUIDE: Record<string, string> = {
 export function srvInput(r: SrvRow): ServiceInput {
   const service = srvService(r);
   const fab = r.type === 'ساخت و تولید سفارشی';
+  if (r.kind === 'rental') {
+    return {
+      kind: 'rental',
+      service,
+      keywords: srvSearches(r.q).map(q => ({ q })),
+      partCategories: r.item ? [r.item] : undefined,
+      slug: srvSlug(service.replace(/^(اجاره|کرایه)\s+/, '')),
+      parent: r.parent || undefined,
+      words: r.n >= 4 ? 1000 : 800,
+    };
+  }
   return {
     kind: fab ? 'fabrication' : 'repair',
     service,
@@ -71,8 +112,8 @@ export function srvInput(r: SrvRow): ServiceInput {
     partCategories: r.item ? [r.item] : undefined,
     onsite: r.type === 'نصب' ? true : undefined,
     guide: [GUIDE[r.type] ?? '', r.type === 'نصب' ? '' : 'عبارت‌های «در محل»، «اعزام»، «ضمانت»، «گارانتی» و «نمایندگی» را اصلاً ننویس، حتی برای رد کردن؛ اگر لازم شد فقط بگو تعمیرکار همکار پس از بررسی شرایط را اعلام می‌کند.', r.brand ? `برند این صفحه: ${r.brand} (فقط همین برند را برجسته کن؛ از نمایندگی یا رسمی بودن حرف نزن).` : ''].filter(Boolean).join('\n') || undefined,
-    slug: srvSlug(service),
-    words: r.n >= 10 ? 1300 : r.n >= 4 ? 1000 : 800,
+    slug: r.city ? srvSlug(r.city) : srvSlug(service),
+    ...(r.city ? { city: r.city, words: 900 } : { words: r.n >= 10 ? 1300 : r.n >= 4 ? 1000 : 800 }),
   };
 }
 
@@ -112,7 +153,8 @@ export async function srvPending() {
   for (const r of srvRows()) {
     if (done.has(r.row)) continue;
     const s = srvService(r);
-    if (titles.some(t => covered(s, t))) exists.push(r);
+    const has = r.city ? titles.some(t => t.includes(r.city!) && sameTopic(`${s} ${r.city}`, t) >= 0.6) : titles.some(t => covered(s, t));
+    if (has) exists.push(r);
     else pending.push(r);
   }
   return { pending: srvOrder(pending), exists, done: done.size, pages: pages.length };
@@ -175,8 +217,20 @@ export async function stopSrv() {
   return s;
 }
 
+let pageCache: { at: number; pages: Awaited<ReturnType<typeof listServices>> } | null = null;
+async function parentOf(slug: string): Promise<number | null> {
+  if (!pageCache || Date.now() - pageCache.at > 10 * 60_000) pageCache = { at: Date.now(), pages: await listServices() };
+  const p = pageCache.pages.find(x => x.slug === slug && x.parent === 0) ?? pageCache.pages.find(x => x.slug === slug);
+  return p?.id ?? null;
+}
+
 async function writeOne(r: SrvRow, publish: boolean, force = false) {
   const input = srvInput(r);
+  if (r.city && r.parentSlug) {
+    const parent = await parentOf(r.parentSlug);
+    if (!parent) return { outcome: 'held' as const, issues: [`صفحهٔ مادر «${r.parentSlug}» پیدا نشد`] };
+    input.parent = parent;
+  }
   // One model call per page: promise sentences are cut from the text instead of writing it again.
   const out = await draft({ ...input, stripPromises: true, force });
   if (!out.saved) return { outcome: 'held' as const, issues: out.qa.checks.filter(c => c.level === 'fail').map(c => `${c.name}${c.detail ? `: ${c.detail}` : ''}`) };
