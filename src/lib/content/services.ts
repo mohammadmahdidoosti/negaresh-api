@@ -335,7 +335,7 @@ export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'se
 
 
 const PROMISE_PARTS = (onsite: boolean) =>
-  [onsite ? '' : ONSITE.source, 'ضمانت|گارانتی', 'نمایندگی\\s+(رسمی|مجاز)', CLAIMS.source, MONEY.source, ADDRESS.source].filter(Boolean).join('|');
+  [onsite ? '' : ONSITE.source, 'ضمانت|گارانتی', 'نمایندگی\\s+(رسمی|مجاز)', CLAIMS.source, MONEY.source, ADDRESS.source, FAST.source, OWN_FLEET.source].filter(Boolean).join('|');
 
 /**
  * Remove promise-shaped text without a new model call: prose sentences that mention it go, a table cell or heading
