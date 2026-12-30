@@ -302,13 +302,16 @@ export function pickPilot(rows: MagRow[], old: string[], perSite = 2, done: Set<
  */
 export function pickBulk(rows: MagRow[], old: string[], done: Set<number>, keep: Set<number>, limit: number): MagRow[] {
   const oldT = old.map(tokens);
+  // Rows already written hold their topic: a later pick must not repeat them either.
+  const taken = new Map<string, Set<string>[]>();
+  for (const r of rows) if (done.has(r.row)) taken.set(r.site, [...(taken.get(r.site) ?? []), tokens(r.title)]);
   const bySite = new Map<string, Array<{ r: MagRow; t: Set<string> }>>();
   for (const r of [...rows].sort((a, b) => b.q.length - a.q.length)) {
     if (done.has(r.row) || !keep.has(r.row) || r.site.startsWith('تعیین') || NAV.test(r.title) || !inScope(r)) continue;
     const t = tokens(r.title);
     if (oldT.some(o => share(o, t) >= 0.6)) continue;
     const list = bySite.get(r.site) ?? [];
-    if (list.some(x => share(x.t, t) >= 0.5)) continue;
+    if (list.some(x => share(x.t, t) >= 0.5) || (taken.get(r.site) ?? []).some(x => share(x, t) >= 0.5)) continue;
     list.push({ r, t });
     bySite.set(r.site, list);
   }

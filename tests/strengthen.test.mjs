@@ -473,3 +473,10 @@ test("mag: bulk pick skips written, unscreened and near-duplicate rows", async (
   const out = pickBulk(rows, [], new Set([6]), new Set([2, 3, 4, 5, 6]), 10);
   assert.deepEqual(out.map(x => x.row), [2, 4, 5]);
 });
+
+test("mag: bulk pick does not repeat a topic already written", async () => {
+  const { pickBulk } = await jiti.import("../src/lib/content/mag.ts");
+  const r = (row, site, title, n) => ({ row, site, area: "شیرآلات", title, intent: "how", shop: ["x"], q: Array(n).fill("q") });
+  const rows = [r(2, "الف", "تعمیر شیر آب", 9), r(3, "الف", "تعمیر شیر آب ساده", 5), r(4, "الف", "انتخاب پمپ", 7)];
+  assert.deepEqual(pickBulk(rows, [], new Set([2]), new Set([2, 3, 4]), 10).map(x => x.row), [4]);
+});
