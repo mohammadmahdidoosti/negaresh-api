@@ -3,11 +3,13 @@
  * concurrency?, maxUsd?, label? } — writes the articles in the background (drafts unless status "publish").
  * POST { action: "trash", ids } — moves those cs_mag posts to WordPress's trash (restorable).
  * POST { action: "publish" | "unpublish", ids } — status of those posts.
+ * POST { bulk: true, limit, status: "draft" } — every screened keep row (not written yet) as a draft, queued for daily publishing.
+ * POST { action: "publishDaily", n } — drafts published each day at 05:00 (instead of writing new ones); { action: "publishDrafts", n } now.
  * POST { action: "screen", limit? } — decide, before writing, which sheet rows can bring a buyer (mag:screen).
  */
 import { requireApiKey } from '@/lib/api/auth';
 import { kv } from '@/lib/content/store';
-import { fillShopCats, inScope, magRows, storeCategory, magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
+import { fillShopCats, inScope, magRows, publishMagDrafts, setMagPublishDaily, storeCategory, magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -57,6 +59,8 @@ export async function POST(request: Request) {
         .catch(async e => (await kv())?.set('mag:screen:last', JSON.stringify({ at: new Date().toISOString(), error: String(e) })));
       return Response.json({ ok: true, started: true });
     }
+    if (b.action === 'publishDaily') return Response.json({ ok: true, publishDaily: await setMagPublishDaily(Number((b as { n?: number }).n) || 0) });
+    if (b.action === 'publishDrafts') return Response.json({ ok: true, results: await publishMagDrafts(Math.max(0, Math.min(200, Number((b as { n?: number }).n) || 0))) });
     if (b.action === 'fill-shop') return Response.json({ ok: true, results: await fillShopCats() });
     if (b.action === 'slug') {
       const list = Array.isArray(b.ids) ? (b.ids as Array<{ id?: unknown; slug?: unknown }>).filter(x => Number(x?.id) > 0 && typeof x?.slug === 'string').slice(0, 30) : [];
@@ -69,7 +73,7 @@ export async function POST(request: Request) {
       return Response.json({ ok: true, results: await trashMag(ids) });
     }
     const rows = Array.isArray(b.rows) ? b.rows.map(Number).filter(n => Number.isInteger(n) && n > 1).slice(0, 500) : undefined;
-    return Response.json({ ok: true, ...(await startMag({ rows, pilot: typeof b.pilot === 'number' ? b.pilot : undefined, limit: typeof b.limit === 'number' ? b.limit : undefined, status: b.status === 'publish' ? 'publish' : 'draft', concurrency: b.concurrency, maxUsd: b.maxUsd, label: typeof b.label === 'string' ? b.label : undefined })) });
+    return Response.json({ ok: true, ...(await startMag({ rows, bulk: (b as { bulk?: boolean }).bulk === true, pilot: typeof b.pilot === 'number' ? b.pilot : undefined, limit: typeof b.limit === 'number' ? b.limit : undefined, status: b.status === 'publish' ? 'publish' : 'draft', concurrency: b.concurrency, maxUsd: b.maxUsd, label: typeof b.label === 'string' ? b.label : undefined })) });
   } catch (error) {
     return Response.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { status: 502 });
   }

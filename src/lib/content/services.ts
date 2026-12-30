@@ -70,6 +70,8 @@ export interface ServiceInput {
   words?: number;
   /** Cut on-site, warranty and dealer sentences out of the draft instead of failing QA (owner, 30 Dec 2026: «فقط در محلشو بردار»). */
   stripPromises?: boolean;
+  /** Save even when a structure check fails (no «علامت» sections, keyword not in H1 …); safety checks still block. */
+  force?: boolean;
   /** Writing guidance for this page type (install, maintenance …); goes to the prompt, not to the owner's facts. */
   guide?: string;
   /** Topics that have their own page (pillar-cluster): the matching section stays a short summary with a link. */
@@ -332,14 +334,16 @@ export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'se
 }
 
 
-const PROMISE = new RegExp(`${ONSITE.source}|ضمانت|گارانتی|نمایندگی\\s+(رسمی|مجاز)`, 'u');
-const PROMISE_G = new RegExp(PROMISE.source, 'gu');
+const PROMISE_PARTS = (onsite: boolean) =>
+  [onsite ? '' : ONSITE.source, 'ضمانت|گارانتی', 'نمایندگی\\s+(رسمی|مجاز)', CLAIMS.source, MONEY.source, ADDRESS.source].filter(Boolean).join('|');
 
 /**
  * Remove promise-shaped text without a new model call: prose sentences that mention it go, a table cell or heading
- * keeps its other words, FAQ items about it go. Pure.
+ * keeps its other words, list items and FAQ items about it go. `keepOnsite` for install pages (on site by nature). Pure.
  */
-export function stripPromises(d: ServiceDraft): ServiceDraft {
+export function stripPromises(d: ServiceDraft, keepOnsite = false): ServiceDraft {
+  const PROMISE = new RegExp(PROMISE_PARTS(keepOnsite), 'u');
+  const PROMISE_G = new RegExp(PROMISE.source, 'gu');
   const cut = (t: string) => t.replace(PROMISE_G, '').replace(/\s{2,}/g, ' ').replace(/\s+([،.؟!])/g, '$1').trim();
   const prose = (t: string) =>
     t
@@ -352,18 +356,25 @@ export function stripPromises(d: ServiceDraft): ServiceDraft {
       if (!PROMISE.test(line)) return line;
       if (/^\s*(\||#)/.test(line)) return cut(line);
       if (/^\s*([-*]|\d+[.)])\s/.test(line)) return '';
-      return prose(line);
+      const p = prose(line);
+      return PROMISE.test(p) ? cut(p) : p;
     })
     .join('\n')
     .replace(/\n{3,}/g, '\n\n');
+  const short = (t: string) => {
+    if (!PROMISE.test(t)) return t;
+    const p = prose(t);
+    return p && !PROMISE.test(p) ? p : cut(t);
+  };
   return {
     ...d,
     h1: cut(d.h1),
     seoTitle: cut(d.seoTitle),
-    metaDescription: PROMISE.test(d.metaDescription) ? prose(d.metaDescription) || cut(d.metaDescription) : d.metaDescription,
-    excerpt: PROMISE.test(d.excerpt) ? prose(d.excerpt) || cut(d.excerpt) : d.excerpt,
+    metaDescription: short(d.metaDescription),
+    excerpt: short(d.excerpt),
     bodyMd: body,
     faq: d.faq.filter(f => !PROMISE.test(`${f.q} ${f.a}`)),
+    symptoms: d.symptoms.map(x => ({ ...x, label: cut(x.label), title: cut(x.title) })),
   };
 }
 
@@ -475,7 +486,7 @@ async function build(input: ServiceInput) {
     createExecutionContext(),
   );
   const parsed = (input.kind ?? 'repair') === 'repair' ? parseServiceDraft(raw) : softenDraft(parseServiceDraft(raw));
-  const draft = input.stripPromises && !input.onsite ? stripPromises(parsed) : parsed;
+  const draft = input.stripPromises ? stripPromises(parsed, !!input.onsite) : parsed;
   const qa = checkServiceDraft(draft, input);
   // Repair pages link any matched store category; order/rental pages only categories that share a word with the
   // service or its part categories (otherwise «نمای ساختمان» or «موتور دیزل» get linked from a crane page).
@@ -499,7 +510,9 @@ export async function preview(input: ServiceInput) {
 /** Save a DRAFT `cs_service` page (and its Rank Math title/description). Refuses when QA fails. */
 export async function draft(input: ServiceInput) {
   const b = await build(input);
-  if (b.qa.level === 'fail') return { saved: false as const, ...b };
+  const SAFETY = /ادعای نادرست|عدد قیمت|آدرس یا تلفن|قول ضمانت|قول تعمیر در محل|قول سرعت/;
+  const blocking = b.qa.checks.filter(c => c.level === 'fail' && (!input.force || SAFETY.test(c.name)));
+  if (blocking.length) return { saved: false as const, ...b };
   const r = await wpSend<{ id: number; link: string }>(input.id ? `/wp-json/wp/v2/services/${input.id}` : '/wp-json/wp/v2/services', b.payload);
   if ((r.status !== 201 && r.status !== 200) || !r.data?.id) {
     const hint = r.status === 404 ? ' (نوع محتوای cs_service هنوز در فروشگاه ساخته نشده یا show_in_rest ندارد)' : '';

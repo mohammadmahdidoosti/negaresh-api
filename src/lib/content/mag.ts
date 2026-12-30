@@ -22,7 +22,7 @@ import { kv } from './store';
 import { wpGet, wpSend } from './wp';
 
 export interface MagRow { row: number; site: string; area: string; title: string; intent: string; shop: string[]; q: string[] }
-const K = { queue: 'mag:queue', state: 'mag:state', log: 'mag:log', lock: 'mag:lock', done: 'mag:done' };
+const K = { queue: 'mag:queue', state: 'mag:state', log: 'mag:log', lock: 'mag:lock', done: 'mag:done', drafts: 'mag:drafts', publishDaily: 'mag:publishDaily' };
 const FORBID = /(?<![\u0600-\u06FF])(نمایندگی|نماینده رسمی|اورجینال|تخفیف|گارانتی|ضمانت|تضمین|تومان|ریال|همان روز|(?:نمایندگی|فروش(?:نده|گاه)?|عامل|ارسال|تحویل|پیک|خرید)[‌\s]+(?:مجاز|فوری))(?![\u0600-\u06FF])/;
 /** «بهترین» as the store's own claim (people's «بهترین … کدام است؟» is allowed as a heading or FAQ). */
 export const SELF_CLAIM = /(کاروان[^.\n]{0,40}بهترین|بهترین[‌\s](قیمت|فروشگاه|فروشنده|کیفیت[‌\s]بازار)|بهترین[‌\s]انتخاب[‌\s]برای[‌\s]شما)/;
@@ -121,6 +121,31 @@ export function splitArticle(md: string) {
 }
 
 /** Remove the related-products box that linkPost adds (the template has its own). Pure. */
+/**
+ * Sentences with a banned word or a «بهترین» self-claim are cut (no second model call; owner, 30 Dec 2026): headings and
+ * table rows keep their other words, list items and FAQ items with it go. Pure.
+ */
+export function stripBanned<T extends { title: string; body: string; faq: Array<{ q: string; a: string }>; seoTitle: string; seoDesc: string }>(p: T): T {
+  const BAD = new RegExp(`${FORBID.source}|${SELF_CLAIM.source}`, 'u');
+  const BAD_G = new RegExp(BAD.source, 'gu');
+  if (!BAD.test([p.title, p.body, p.faq.map(f => `${f.q} ${f.a}`).join(' '), p.seoTitle, p.seoDesc].join('\n'))) return p;
+  const cut = (t: string) => t.replace(BAD_G, '').replace(/\s{2,}/g, ' ').replace(/\s+([،.؟!])/g, '$1').trim();
+  const prose = (t: string) => t.split(/(?<=[.!؟?])\s+/).filter(x => !BAD.test(x)).join(' ');
+  const body = p.body
+    .split('\n')
+    .map(line => {
+      if (!BAD.test(line)) return line;
+      if (/^\s*(\||#)/.test(line)) return cut(line);
+      if (/^\s*([-*]|\d+[.)])\s/.test(line)) return '';
+      const x = prose(line);
+      return BAD.test(x) ? cut(x) : x;
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n');
+  const short = (t: string) => (BAD.test(t) ? (prose(t) && !BAD.test(prose(t)) ? prose(t) : cut(t)) : t);
+  return { ...p, title: cut(p.title), seoTitle: cut(p.seoTitle), seoDesc: short(p.seoDesc), body, faq: p.faq.filter(f => !BAD.test(`${f.q} ${f.a}`)) };
+}
+
 const dropBox = (html: string) => html.replace(/\n*<!-- negaresh:related -->[\s\S]*?<!-- \/negaresh:related -->/g, '');
 
 let editorId: number | null | undefined;
@@ -173,8 +198,8 @@ ${store ? `\n${store}\n` : ''}`,
       { model: DEFAULT_DRAFT_MODEL(), maxTokens: 9000, temperature: 0.4, stage: 'content-draft', useFallback: false },
       ctx,
     );
-  let parts = splitArticle(softenBanned(await ask()));
-  if (!parts.title || parts.body.split(/\s+/).length < 300) parts = splitArticle(softenBanned(await ask()));
+  let parts = stripBanned(splitArticle(softenBanned(await ask())));
+  if (!parts.title || parts.body.split(/\s+/).length < 300) parts = stripBanned(splitArticle(softenBanned(await ask())));
   const issues: string[] = [];
   if (!parts.title) issues.push('عنوان ندارد');
   if (parts.body.split(/\s+/).length < 300) issues.push('متن کوتاه است');
@@ -271,10 +296,32 @@ export function pickPilot(rows: MagRow[], old: string[], perSite = 2, done: Set<
   return robin.slice(0, limit);
 }
 
+/**
+ * Bulk pick (owner, 30 Dec 2026: every screened topic written as a draft): screened keep rows not written yet, in scope,
+ * not repeating an old post or each other (same site, title overlap ≥ 0.5), most-searched first, sites in turn.
+ */
+export function pickBulk(rows: MagRow[], old: string[], done: Set<number>, keep: Set<number>, limit: number): MagRow[] {
+  const oldT = old.map(tokens);
+  const bySite = new Map<string, Array<{ r: MagRow; t: Set<string> }>>();
+  for (const r of [...rows].sort((a, b) => b.q.length - a.q.length)) {
+    if (done.has(r.row) || !keep.has(r.row) || r.site.startsWith('تعیین') || NAV.test(r.title) || !inScope(r)) continue;
+    const t = tokens(r.title);
+    if (oldT.some(o => share(o, t) >= 0.6)) continue;
+    const list = bySite.get(r.site) ?? [];
+    if (list.some(x => share(x.t, t) >= 0.5)) continue;
+    list.push({ r, t });
+    bySite.set(r.site, list);
+  }
+  const lists = [...bySite.values()];
+  const out: MagRow[] = [];
+  for (let i = 0; out.length < limit && lists.some(l => l[i]); i++) for (const l of lists) if (l[i] && out.length < limit) out.push(l[i].r);
+  return out;
+}
+
 const g = globalThis as { __negareshMag?: { running: boolean } };
 const flag = (g.__negareshMag ??= { running: false });
 
-export async function startMag(opts: { rows?: number[]; pilot?: number; limit?: number; status?: 'draft' | 'publish'; concurrency?: number; maxUsd?: number; label?: string }) {
+export async function startMag(opts: { rows?: number[]; pilot?: number; limit?: number; bulk?: boolean; status?: 'draft' | 'publish'; concurrency?: number; maxUsd?: number; label?: string }) {
   const client = await kv();
   if (!client) throw new Error('Redis در دسترس نیست.');
   const st = await client.get(K.state);
@@ -285,6 +332,10 @@ export async function startMag(opts: { rows?: number[]; pilot?: number; limit?: 
   if (opts.rows?.length) {
     const want = new Set(opts.rows);
     pick = all.filter(r => want.has(r.row));
+  } else if (opts.bulk) {
+    const screen = await client.hGetAll('mag:screen');
+    const keep = new Set(Object.entries(screen).filter(([, v]) => v === 'keep').map(([k]) => Number(k)));
+    pick = pickBulk(all, await oldPostTitles(), done, keep, Math.min(8000, opts.limit ?? 500));
   } else {
     const screen = await client.hGetAll('mag:screen');
     const keep = Object.keys(screen).length ? new Set(Object.entries(screen).filter(([, v]) => v === 'keep').map(([k]) => Number(k))) : undefined;
@@ -292,7 +343,7 @@ export async function startMag(opts: { rows?: number[]; pilot?: number; limit?: 
   }
   await client.del([K.queue, K.log]);
   if (pick.length) await client.rPush(K.queue, pick.map(r => JSON.stringify(r)));
-  const state = { id: new Date().toISOString(), label: opts.label ?? 'مجله', status: 'running', publish: opts.status === 'publish', concurrency: Math.max(1, Math.min(8, opts.concurrency ?? 4)), maxUsd: Math.max(0.05, Math.min(20, opts.maxUsd ?? 1)), total: pick.length, done: 0, saved: 0, held: 0, failed: 0, spentUsd: 0 };
+  const state = { id: new Date().toISOString(), label: opts.label ?? 'مجله', status: 'running', publish: opts.status === 'publish', concurrency: Math.max(1, Math.min(8, opts.concurrency ?? 4)), maxUsd: Math.max(0.05, Math.min(40, opts.maxUsd ?? 1)), total: pick.length, done: 0, saved: 0, held: 0, failed: 0, spentUsd: 0 };
   await client.set(K.state, JSON.stringify(state));
   void runMag();
   return { ...state, rows: pick.map(r => ({ row: r.row, site: r.site, title: r.title, intent: r.intent })) };
@@ -303,7 +354,7 @@ export async function magStatus() {
   if (!client) return null;
   const st = await client.get(K.state);
   if (st && JSON.parse(st).status === 'running' && !flag.running && !(await client.get(K.lock))) void runMag();
-  return { running: flag.running, state: st ? JSON.parse(st) : null, queued: await client.lLen(K.queue), log: (await client.lRange(K.log, 0, 49)).map(l => JSON.parse(l)), done: await client.sCard(K.done) };
+  return { running: flag.running, state: st ? JSON.parse(st) : null, drafts: await client.lLen(K.drafts), publishDaily: Number((await client.get(K.publishDaily)) ?? 0), queued: await client.lLen(K.queue), log: (await client.lRange(K.log, 0, 49)).map(l => JSON.parse(l)), done: await client.sCard(K.done) };
 }
 
 async function runMag() {
@@ -335,6 +386,7 @@ async function runMag() {
           Object.assign(entry, out);
           outcome = out.issues.length ? 'held' : 'saved';
           await client.sAdd(K.done, String(r.row));
+          if (outcome === 'saved' && out.status === 'draft') await client.rPush(K.drafts, String(out.id));
         } catch (error) {
           entry.error = (error instanceof Error ? error.message : String(error)).slice(0, 200);
         }
@@ -508,6 +560,30 @@ export async function fillShopCats() {
  * MAG_DAILY=off (or 0) stops it.
  */
 const DAILY_KEY = 'mag:daily:last';
+
+export async function setMagPublishDaily(n: number) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  const v = Math.max(0, Math.min(500, Math.round(n)));
+  await client.set(K.publishDaily, String(v));
+  return v;
+}
+
+/** Publish the next n bulk drafts (in writing order). */
+export async function publishMagDrafts(n: number) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  const out: Array<{ id: number; ok: boolean }> = [];
+  for (let i = 0; i < n; i++) {
+    const id = await client.lPop(K.drafts);
+    if (!id) break;
+    const r = await wpSend<unknown>(`/wp-json/wp/v2/cs_mag/${id}`, { status: 'publish' });
+    const ok = r.status === 200;
+    if (!ok && r.status !== 404 && r.status !== 410) await client.rPush(K.drafts, id);
+    out.push({ id: Number(id), ok });
+  }
+  return out;
+}
 export function magDailyDue(now: number, last: string | null): boolean {
   const t = new Date(now + 3.5 * 3600_000);
   if (t.getUTCHours() !== 5) return false;
@@ -525,6 +601,13 @@ export function startMagSchedule(): void {
       if (!magDailyDue(Date.now(), await client.get(DAILY_KEY))) return;
       if (!(await client.set('mag:daily:lock', '1', { NX: true, EX: 3 * 3600 }))) return;
       await client.set(DAILY_KEY, new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10));
+      // Drafts written in bulk go live first (owner, 30 Dec 2026); writing new ones each day only when none are waiting.
+      const pub = Number((await client.get(K.publishDaily)) ?? 0);
+      if (pub > 0 && (await client.lLen(K.drafts)) > 0) {
+        const r = await publishMagDrafts(pub);
+        console.log('[mag-daily] published drafts', r.filter(x => x.ok).length);
+        return;
+      }
       const r = await startMag({ pilot: Math.ceil(n / 6), limit: n, status: 'publish', concurrency: 4, maxUsd: Math.max(0.2, n * 0.004), label: `انتشار روزانهٔ مجله ${new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10)}` });
       console.log('[mag-daily]', r.total);
     } catch (error) {

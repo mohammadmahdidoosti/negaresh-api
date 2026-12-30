@@ -4,7 +4,7 @@
  * POST { action: "start", limit?, rows?, publish?, concurrency?, maxUsd?, label? } | { action: "stop" } | { action: "retry", rows } | { action: "daily", n } (drafts published per day) | { action: "auto", on } (keep writing drafts until every row is done) | { action: "publish", n } (publish the next n drafts now).
  */
 import { requireApiKey } from '@/lib/api/auth';
-import { publishSrvDrafts, retrySrv, setSrvAuto, setSrvDaily, srvPending, srvStatus, startSrv, stopSrv } from '@/lib/content/servicesBatch';
+import { heldRows, publishSrvDrafts, retrySrv, setSrvAuto, setSrvDaily, srvPending, srvStatus, startSrv, stopSrv } from '@/lib/content/servicesBatch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,11 +32,16 @@ export async function POST(request: Request) {
     if (b.action === 'stop') return Response.json({ ok: true, state: await stopSrv() });
     if (b.action === 'retry') return Response.json({ ok: true, retried: await retrySrv(Array.isArray(b.rows) ? b.rows.map(Number).filter(n => n > 0) : []) });
     if (b.action === 'publish') return Response.json({ ok: true, published: await publishSrvDrafts(Math.max(0, Math.min(400, Number(b.n) || 0))) });
+    if (b.action === 'retryHeld') {
+      const rows = await heldRows();
+      await retrySrv(rows);
+      return Response.json({ ok: true, ...(await startSrv({ rows, limit: rows.length || 1, publish: false, force: true, concurrency: 8, maxUsd: 1, label: 'صفحه‌های ردشده — دوباره، با حذف جمله‌های قول' })) });
+    }
     if (b.action === 'auto') return Response.json({ ok: true, auto: await setSrvAuto(b.on !== false) });
     if (b.action === 'daily') return Response.json({ ok: true, daily: await setSrvDaily(Number(b.n) || 0) });
     if (b.action === 'start') {
       const rows = Array.isArray(b.rows) ? b.rows.map(Number).filter(n => n > 0) : undefined;
-      return Response.json({ ok: true, ...(await startSrv({ rows, limit: Number(b.limit) || undefined, publish: b.publish !== false, concurrency: Number(b.concurrency) || undefined, maxUsd: Number(b.maxUsd) || undefined, label: typeof b.label === 'string' ? b.label : undefined })) });
+      return Response.json({ ok: true, ...(await startSrv({ rows, limit: Number(b.limit) || undefined, publish: b.publish !== false, force: b.force === true, concurrency: Number(b.concurrency) || undefined, maxUsd: Number(b.maxUsd) || undefined, label: typeof b.label === 'string' ? b.label : undefined })) });
     }
     return Response.json({ ok: false, error: 'action باید start، stop یا daily باشد.' }, { status: 400 });
   } catch (error) {

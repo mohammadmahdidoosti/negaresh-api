@@ -121,7 +121,7 @@ export async function srvPending() {
 const g = globalThis as { __negareshSrv?: { running: boolean } };
 const flag = (g.__negareshSrv ??= { running: false });
 
-export async function startSrv(opts: { rows?: number[]; limit?: number; publish?: boolean; concurrency?: number; maxUsd?: number; label?: string }) {
+export async function startSrv(opts: { rows?: number[]; limit?: number; publish?: boolean; force?: boolean; concurrency?: number; maxUsd?: number; label?: string }) {
   const client = await kv();
   if (!client) throw new Error('Redis در دسترس نیست.');
   const st = await client.get(K.state);
@@ -131,7 +131,7 @@ export async function startSrv(opts: { rows?: number[]; limit?: number; publish?
   const pick = (want ? pending.filter(r => want.has(r.row)) : pending).slice(0, Math.max(1, Math.min(1300, opts.limit ?? 20)));
   await client.del([K.queue, K.log, K.count]);
   if (pick.length) await client.rPush(K.queue, pick.map(r => JSON.stringify(r)));
-  const state = { id: new Date().toISOString(), label: opts.label ?? 'صفحه‌های خدمات', status: 'running', publish: opts.publish !== false, concurrency: Math.max(1, Math.min(8, opts.concurrency ?? 4)), maxUsd: Math.max(0.05, Math.min(20, opts.maxUsd ?? 1)), total: pick.length, done: 0, saved: 0, held: 0, failed: 0, spentUsd: 0 };
+  const state = { id: new Date().toISOString(), label: opts.label ?? 'صفحه‌های خدمات', status: 'running', publish: opts.publish !== false, force: !!opts.force, concurrency: Math.max(1, Math.min(8, opts.concurrency ?? 4)), maxUsd: Math.max(0.05, Math.min(20, opts.maxUsd ?? 1)), total: pick.length, done: 0, saved: 0, held: 0, failed: 0, spentUsd: 0 };
   await client.set(K.state, JSON.stringify(state));
   void runSrv();
   return { ...state, rows: pick.map(r => ({ row: r.row, area: r.area, title: r.title, type: r.type, n: r.n })) };
@@ -145,6 +145,13 @@ export async function srvStatus() {
   const count = await client.hGetAll(K.count);
   const state = st ? { ...JSON.parse(st), ...Object.fromEntries(Object.entries(count).map(([k, v]) => [k, k === 'spentUsd' ? Number(Number(v).toFixed(4)) : Number(v)])) } : null;
   return { running: flag.running, state, drafts: await client.lLen(K.drafts), queued: await client.lLen(K.queue), log: (await client.lRange(K.log, 0, 99)).map(l => JSON.parse(l)), done: await client.sCard(K.done), daily: Number((await client.get(K.daily)) ?? 0) };
+}
+
+/** Rows held twice (left out); `retrySrv` + a `force` run writes them again with promise sentences cut. */
+export async function heldRows(): Promise<number[]> {
+  const client = await kv();
+  if (!client) return [];
+  return Object.keys(await client.hGetAll(K.held)).map(Number);
 }
 
 /** Put rows back in the queue of pending rows (e.g. held ones after a prompt fix). */
@@ -168,10 +175,10 @@ export async function stopSrv() {
   return s;
 }
 
-async function writeOne(r: SrvRow, publish: boolean) {
+async function writeOne(r: SrvRow, publish: boolean, force = false) {
   const input = srvInput(r);
   // One model call per page: promise sentences are cut from the text instead of writing it again.
-  const out = await draft({ ...input, stripPromises: true });
+  const out = await draft({ ...input, stripPromises: true, force });
   if (!out.saved) return { outcome: 'held' as const, issues: out.qa.checks.filter(c => c.level === 'fail').map(c => `${c.name}${c.detail ? `: ${c.detail}` : ''}`) };
   let published = false;
   if (publish) {
@@ -207,11 +214,14 @@ async function runSrv() {
         let outcome = 'failed';
         const ctx = createExecutionContext();
         try {
-          const out = await writeOne(r, s.publish);
+          const out = await writeOne(r, s.publish, !!s.force);
           Object.assign(entry, out);
           outcome = out.outcome;
           // A held row gets one more run later (prompt fixes land between runs); after two holds it stays out.
-          if (out.outcome === 'saved' || (await client.hIncrBy(K.held, String(r.row), 1)) >= 2) await client.sAdd(K.done, String(r.row));
+          if (out.outcome === 'saved') {
+            await client.sAdd(K.done, String(r.row));
+            await client.hDel(K.held, String(r.row));
+          } else if ((await client.hIncrBy(K.held, String(r.row), 1)) >= 2) await client.sAdd(K.done, String(r.row));
         } catch (error) {
           entry.error = (error instanceof Error ? error.message : String(error)).slice(0, 200);
         }

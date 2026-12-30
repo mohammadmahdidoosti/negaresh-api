@@ -457,3 +457,19 @@ test("service drafts: promise sentences are cut, not rewritten", async () => {
   const qa = checkServiceDraft(s, { service: "تعمیر لباسشویی" });
   assert.ok(!qa.checks.some(c => c.level === "fail" && /محل|ضمانت/.test(c.name)));
 });
+
+test("mag: banned sentences are cut, not rewritten", async () => {
+  const { stripBanned } = await jiti.import("../src/lib/content/mag.ts");
+  const p = stripBanned({ title: "راهنمای پمپ آب", seoTitle: "پمپ آب", seoDesc: "راهنمای انتخاب پمپ آب.", body: "## انتخاب\nپمپ را با فشار انتخاب کنید. این مدل گارانتی دارد. دبی هم مهم است.\n- خرید با تخفیف\n- دبی", faq: [{ q: "گارانتی دارد؟", a: "بله" }, { q: "دبی چیست؟", a: "حجم آب." }] });
+  assert.ok(!/گارانتی|تخفیف/.test(p.body + p.faq.map(f => f.q + f.a).join(" ")));
+  assert.ok(p.body.includes("دبی هم مهم است."));
+  assert.equal(p.faq.length, 1);
+});
+
+test("mag: bulk pick skips written, unscreened and near-duplicate rows", async () => {
+  const { pickBulk } = await jiti.import("../src/lib/content/mag.ts");
+  const r = (row, site, title, n) => ({ row, site, area: "شیرآلات", title, intent: "how", shop: ["x"], q: Array(n).fill("q") });
+  const rows = [r(2, "الف", "تعمیر شیر آب", 9), r(3, "الف", "تعمیر شیر آب ساده", 5), r(4, "ب", "انتخاب پمپ", 7), r(5, "ب", "کابل برق", 3), r(6, "ب", "لوله", 2)];
+  const out = pickBulk(rows, [], new Set([6]), new Set([2, 3, 4, 5, 6]), 10);
+  assert.deepEqual(out.map(x => x.row), [2, 4, 5]);
+});
