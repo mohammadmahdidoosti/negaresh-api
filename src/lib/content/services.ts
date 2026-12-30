@@ -68,6 +68,8 @@ export interface ServiceInput {
   /** Rewrite this existing DRAFT instead of creating a new one. */
   id?: number;
   words?: number;
+  /** Cut on-site, warranty and dealer sentences out of the draft instead of failing QA (owner, 30 Dec 2026: «فقط در محلشو بردار»). */
+  stripPromises?: boolean;
   /** Writing guidance for this page type (install, maintenance …); goes to the prompt, not to the owner's facts. */
   guide?: string;
   /** Topics that have their own page (pillar-cluster): the matching section stays a short summary with a link. */
@@ -330,6 +332,41 @@ export function checkServiceDraft(d: ServiceDraft, input: Pick<ServiceInput, 'se
 }
 
 
+const PROMISE = new RegExp(`${ONSITE.source}|ضمانت|گارانتی|نمایندگی\\s+(رسمی|مجاز)`, 'u');
+const PROMISE_G = new RegExp(PROMISE.source, 'gu');
+
+/**
+ * Remove promise-shaped text without a new model call: prose sentences that mention it go, a table cell or heading
+ * keeps its other words, FAQ items about it go. Pure.
+ */
+export function stripPromises(d: ServiceDraft): ServiceDraft {
+  const cut = (t: string) => t.replace(PROMISE_G, '').replace(/\s{2,}/g, ' ').replace(/\s+([،.؟!])/g, '$1').trim();
+  const prose = (t: string) =>
+    t
+      .split(/(?<=[.!؟?])\s+/)
+      .filter(x => !PROMISE.test(x))
+      .join(' ');
+  const body = d.bodyMd
+    .split('\n')
+    .map(line => {
+      if (!PROMISE.test(line)) return line;
+      if (/^\s*(\||#)/.test(line)) return cut(line);
+      if (/^\s*([-*]|\d+[.)])\s/.test(line)) return '';
+      return prose(line);
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n');
+  return {
+    ...d,
+    h1: cut(d.h1),
+    seoTitle: cut(d.seoTitle),
+    metaDescription: PROMISE.test(d.metaDescription) ? prose(d.metaDescription) || cut(d.metaDescription) : d.metaDescription,
+    excerpt: PROMISE.test(d.excerpt) ? prose(d.excerpt) || cut(d.excerpt) : d.excerpt,
+    bodyMd: body,
+    faq: d.faq.filter(f => !PROMISE.test(`${f.q} ${f.a}`)),
+  };
+}
+
 const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const textOf = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
@@ -437,7 +474,8 @@ async function build(input: ServiceInput) {
     { model: DEFAULT_DRAFT_MODEL(), maxTokens: 12000, temperature: 0.4, stage: 'content-draft', useFallback: false },
     createExecutionContext(),
   );
-  const draft = (input.kind ?? 'repair') === 'repair' ? parseServiceDraft(raw) : softenDraft(parseServiceDraft(raw));
+  const parsed = (input.kind ?? 'repair') === 'repair' ? parseServiceDraft(raw) : softenDraft(parseServiceDraft(raw));
+  const draft = input.stripPromises && !input.onsite ? stripPromises(parsed) : parsed;
   const qa = checkServiceDraft(draft, input);
   // Repair pages link any matched store category; order/rental pages only categories that share a word with the
   // service or its part categories (otherwise «نمای ساختمان» or «موتور دیزل» get linked from a crane page).

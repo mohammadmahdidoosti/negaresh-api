@@ -439,3 +439,21 @@ test("services batch: promise-shaped searches are left out", async () => {
   const { srvSearches } = await jiti.import("../src/lib/content/servicesBatch.ts");
   assert.deepEqual(srvSearches(["تعمیر قفل درب در محل", "تعمیر قفل درب", "تعمیر قفل با ضمانت"]), ["تعمیر قفل درب"]);
 });
+
+test("service drafts: promise sentences are cut, not rewritten", async () => {
+  const { stripPromises, checkServiceDraft } = await jiti.import("../src/lib/content/services.ts");
+  const d = {
+    h1: "تعمیر لباسشویی", seoTitle: "تعمیر لباسشویی: عیب‌یابی و هزینهٔ تقریبی", metaDescription: "عیب‌یابی لباسشویی و هزینهٔ تقریبی هر کار؛ درخواست تعمیر را ثبت کنید و تعمیرکار همکار بررسی می‌کند.",
+    excerpt: "لباسشویی‌تان آب را تخلیه نمی‌کند؟ علت‌ها را ببینید.",
+    bodyMd: "## علامت: تخلیه نمی‌کند | لباسشویی تخلیه نمی‌کند\nپمپ تخلیه گرفته است. تعمیرکار همکار تعمیر در محل انجام می‌دهد. فیلتر را تمیز کنید.\n| علت | نشانه | چه کسی |\n|---|---|---|\n| پمپ | صدا | کار تعمیرکار در محل |\n- اعزام تعمیرکار به منزل\n## نگهداری\nفیلتر را هر ماه تمیز کنید.",
+    faq: [{ q: "تعمیر در محل انجام می‌شود؟", a: "بله." }, { q: "چرا آب نمی‌رود؟", a: "پمپ یا فیلتر." }, { q: "ضمانت دارد؟", a: "بله." }, { q: "هزینه به چه بستگی دارد؟", a: "به قطعه." }],
+    symptoms: [{ id: "a", label: "تخلیه نمی‌کند", title: "لباسشویی تخلیه نمی‌کند" }],
+  };
+  const s = stripPromises(d);
+  assert.ok(!/در محل|اعزام|ضمانت/.test(s.bodyMd + s.faq.map(f => f.q + f.a).join(" ")));
+  assert.ok(s.bodyMd.includes("پمپ تخلیه گرفته است."));
+  assert.ok(s.bodyMd.includes("فیلتر را تمیز کنید."));
+  assert.equal(s.faq.length, 2);
+  const qa = checkServiceDraft(s, { service: "تعمیر لباسشویی" });
+  assert.ok(!qa.checks.some(c => c.level === "fail" && /محل|ضمانت/.test(c.name)));
+});

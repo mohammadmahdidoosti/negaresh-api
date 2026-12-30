@@ -5,7 +5,8 @@
  * - a row whose topic already has a page in the store is skipped (title words compared with every existing page);
  * - «ساخت و تولید سفارشی» rows are fabrication pages (/services/), every other type a repair-style page (/repair/);
  *   install / maintenance / refill pages get their own guidance so the «علامت» buttons become situations;
- * - a draft that fails QA is written once more; if it still fails nothing is saved (the row is «held»);
+ * - on-site / warranty / dealer sentences are cut from the draft (no second model call); a draft that still fails QA
+ *   is not saved (the row is «held» and gets one more run later);
  * - order: most-searched first, areas taken in turn. A run is one background queue in Redis.
  * Owner's plan: a pilot of 20 published first; then every row written as a draft at once, and `srv:daily` drafts
  * published each day at 03:30 Tehran (150 a day from 31 Dec 2026).
@@ -22,7 +23,7 @@ import { kv } from './store';
 import { wpSend } from './wp';
 
 export interface SrvRow { row: number; area: string; topic: string; title: string; type: string; item: string; brand: string; n: number; q: string[] }
-const K = { queue: 'srv:queue', state: 'srv:state', log: 'srv:log', lock: 'srv:lock', done: 'srv:done', held: 'srv:held', count: 'srv:count', drafts: 'srv:drafts', daily: 'srv:daily', dailyLast: 'srv:daily:last' };
+const K = { queue: 'srv:queue', state: 'srv:state', log: 'srv:log', lock: 'srv:lock', done: 'srv:done', held: 'srv:held', count: 'srv:count', drafts: 'srv:drafts', daily: 'srv:daily', auto: 'srv:auto', dailyLast: 'srv:daily:last' };
 
 let rowsCache: SrvRow[] | null = null;
 export function srvRows(): SrvRow[] {
@@ -169,8 +170,8 @@ export async function stopSrv() {
 
 async function writeOne(r: SrvRow, publish: boolean) {
   const input = srvInput(r);
-  let out = await draft(input);
-  if (!out.saved) out = await draft(input);
+  // One model call per page: promise sentences are cut from the text instead of writing it again.
+  const out = await draft({ ...input, stripPromises: true });
   if (!out.saved) return { outcome: 'held' as const, issues: out.qa.checks.filter(c => c.level === 'fail').map(c => `${c.name}${c.detail ? `: ${c.detail}` : ''}`) };
   let published = false;
   if (publish) {
@@ -274,10 +275,39 @@ export async function publishSrvDrafts(n: number) {
   return out;
 }
 
+/** Owner, 30 Dec 2026 («اسکجول کن»): with `srv:auto` on, every 10 minutes a stalled run is resumed and, when a run
+ * is done, the next 400 pending rows are written as drafts, until nothing is left. */
+export async function setSrvAuto(on: boolean) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  await client.set(K.auto, on ? '1' : '0');
+  return on;
+}
+
+async function autoTick() {
+  const client = await kv();
+  if (!client || (await client.get(K.auto)) !== '1') return;
+  const st = await client.get(K.state);
+  const s = st ? JSON.parse(st) : null;
+  if (s?.status === 'running') {
+    if (!flag.running && !(await client.get(K.lock))) void runSrv();
+    return;
+  }
+  if (s?.status === 'paused' || s?.status === 'stopped') return;
+  const { pending } = await srvPending();
+  if (!pending.length) {
+    await client.set(K.auto, '0');
+    return;
+  }
+  const r = await startSrv({ limit: 400, publish: false, concurrency: 8, maxUsd: 4, label: `صفحه‌های خدمات — پیش‌نویس (خودکار) ${new Date().toISOString().slice(0, 16)}` });
+  console.log('[srv-auto] started', r.total);
+}
+
 export function startSrvSchedule(): void {
   const g2 = globalThis as { __negareshSrvTimer?: unknown };
   if (g2.__negareshSrvTimer) return;
   const tick = async () => {
+    await autoTick().catch(error => console.error('[srv-auto]', error));
     try {
       const client = await kv();
       if (!client) return;
@@ -292,4 +322,5 @@ export function startSrvSchedule(): void {
     }
   };
   g2.__negareshSrvTimer = setInterval(tick, 10 * 60_000);
+  setTimeout(() => void autoTick().catch(() => undefined), 60_000);
 }
