@@ -87,16 +87,18 @@ async function harvest() {
   const done: string[] = [];
   for (const [id, o] of Object.entries(outcomes)) {
     if (o === 'saved' || o === 'skipped') done.push(id);
-    else await client.hIncrBy(K.tries, id, 1);
+    // only a held text counts as a try; a failure (no credit, store down) is retried without limit
+    else if (o === 'held') await client.hIncrBy(K.tries, id, 1);
   }
   if (done.length) await client.sAdd(K.done, done);
   await client.set(K.harvested, s.id);
 }
 
 /** Read the sheet and start the night's campaign (dry: only count). */
-export async function runCrawlText(opts: { dry?: boolean; maxUsd?: number } = {}) {
+export async function runCrawlText(opts: { dry?: boolean; maxUsd?: number; resetTries?: boolean } = {}) {
   const client = await kv();
   if (!client) throw new Error('Redis در دسترس نیست.');
+  if (opts.resetTries) await client.del(K.tries);
   await harvest();
   const rows = await readCrawlSheet();
   const done = new Set(await client.sMembers(K.done));

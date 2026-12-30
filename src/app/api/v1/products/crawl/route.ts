@@ -18,9 +18,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
-  const body = (await request.json().catch(() => ({}))) as { dry?: boolean; maxUsd?: number };
+  const body = (await request.json().catch(() => ({}))) as { dry?: boolean; maxUsd?: number; resetTries?: boolean };
   try {
-    return Response.json({ ok: true, ...(await runCrawlText({ dry: body.dry === true, maxUsd: typeof body.maxUsd === 'number' ? body.maxUsd : undefined })) });
+    return Response.json({ ok: true, ...(await runCrawlText({ dry: body.dry === true, maxUsd: typeof body.maxUsd === 'number' ? body.maxUsd : undefined, resetTries: body.resetTries === true })) });
   } catch (error) {
     return Response.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { status: 502 });
   }
