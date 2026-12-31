@@ -382,8 +382,8 @@ function storeNote(answer: unknown, id: number): string {
 
 /**
  * Up to STORE_LANES batches go to the store at once (owner, 31 Dec 2026: two lanes, watched). The store's own speed
- * is the gauge: the fastest seconds-per-product seen is the baseline; when the recent average is 1.5× slower than
- * that (the site is under load), it drops to one lane for 10 minutes, then tries two again.
+ * is the gauge: the fastest seconds-per-product seen is the baseline; when the recent average is 2× slower than
+ * that (the site is under load; 2× since 31 Dec 2026, owner: «هر چی سریع‌تر بهتر»), it drops to one lane for 10 minutes, then tries two again.
  */
 const STORE_LANES = Math.max(1, Math.min(4, Number(process.env.PCAMP_STORE_LANES) || 2));
 const gauge = (globalThis as { __pcampGauge?: { lanes: number; base?: number; avg?: number; slowUntil: number; samples: number } }).__pcampGauge ??= { lanes: 0, slowUntil: 0, samples: 0 };
@@ -393,7 +393,7 @@ export function nextGauge(g: { base?: number; avg?: number; slowUntil: number; s
   const base = g.base === undefined ? secPerItem : Math.min(g.base, secPerItem);
   const avg = g.avg === undefined ? secPerItem : g.avg * 0.7 + secPerItem * 0.3;
   const samples = g.samples + 1;
-  const slow = samples >= 3 && avg > base * 1.5;
+  const slow = samples >= 3 && avg > base * 2;
   return { base, avg, samples, slowUntil: slow ? now + 10 * 60_000 : g.slowUntil };
 }
 

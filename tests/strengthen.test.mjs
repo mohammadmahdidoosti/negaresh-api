@@ -547,11 +547,11 @@ test("llm routing: what a provider really charged us beats its price list (50+ c
   assert.equal(rankByCost(eps, { prompt: 1420, completion: 1989 }, new Map([["Doubleword", { calls: 10, usdPerCall: 0.0005 }]]))[0].tag, "doubleword/fp8");
 });
 
-test("product campaign: the store gauge drops to one lane when saves get 1.5x slower", async () => {
+test("product campaign: the store gauge drops to one lane when saves get 2x slower", async () => {
   const { nextGauge } = await jiti.import("../src/lib/content/productCampaign.ts");
   let g = { slowUntil: 0, samples: 0 };
   for (const s of [1.8, 1.9, 1.8]) g = nextGauge(g, s, 1000);
   assert.equal(g.slowUntil, 0);
-  for (const s of [4, 4, 4]) g = nextGauge(g, s, 1000);
+  for (const s of [5, 5, 5]) g = nextGauge(g, s, 1000);
   assert.ok(g.slowUntil > 1000);
 });
