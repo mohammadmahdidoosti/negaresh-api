@@ -198,7 +198,7 @@ export async function startProductCampaign(opts: { items: ProductCampaignItem[];
     label: (opts.label ?? 'کمپین محصول').slice(0, 120),
     status: 'running',
     save: opts.save !== false,
-    concurrency: Math.max(1, Math.min(128, Math.floor(opts.concurrency ?? 4))),
+    concurrency: Math.max(1, Math.min(256, Math.floor(opts.concurrency ?? 4))),
     maxUsd: Math.max(0.01, Math.min(50, opts.maxUsd ?? 5)),
     total: opts.items.length,
     done: 0,
@@ -220,7 +220,7 @@ export async function controlProductCampaign(action: 'pause' | 'resume' | 'cance
   const s = await readState();
   if (!s) throw new Error('کمپین محصولی وجود ندارد.');
   if (typeof patch.maxUsd === 'number') s.maxUsd = Math.max(0.01, Math.min(50, patch.maxUsd));
-  if (typeof patch.concurrency === 'number') s.concurrency = Math.max(1, Math.min(128, Math.floor(patch.concurrency)));
+  if (typeof patch.concurrency === 'number') s.concurrency = Math.max(1, Math.min(256, Math.floor(patch.concurrency)));
   if (action === 'pause' && s.status === 'running') s.status = 'paused';
   if (action === 'resume' && s.status === 'paused') s.status = 'running';
   if (action === 'cancel' && (s.status === 'running' || s.status === 'paused')) s.status = 'cancelled';
@@ -312,7 +312,7 @@ async function run() {
         await client.lTrim(K.log, 0, 499);
       }
     };
-    await Promise.all(Array.from({ length: 64 }, (_, i) => worker(i)));
+    await Promise.all(Array.from({ length: Math.max(64, Math.min(256, state?.concurrency ?? 64)) }, (_, i) => worker(i)));
     const s = await readState();
     if (s && s.status === 'running' && (await client.lLen(K.queue)) === 0) {
       s.status = 'done';
