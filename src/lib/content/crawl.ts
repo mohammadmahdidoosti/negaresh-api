@@ -95,7 +95,7 @@ async function harvest() {
 }
 
 /** Read the sheet and start the night's campaign (dry: only count). */
-export async function runCrawlText(opts: { dry?: boolean; maxUsd?: number; resetTries?: boolean } = {}) {
+export async function runCrawlText(opts: { dry?: boolean; maxUsd?: number; resetTries?: boolean; all?: boolean; concurrency?: number } = {}) {
   const client = await kv();
   if (!client) throw new Error('Redis در دسترس نیست.');
   if (opts.resetTries) await client.del(K.tries);
@@ -108,12 +108,24 @@ export async function runCrawlText(opts: { dry?: boolean; maxUsd?: number; reset
   if (!opts.dry && items.length) {
     const st = await productCampaignStatus();
     if (st.state && (st.state.status === 'running' || st.state.status === 'paused')) throw new Error('یک کمپین محصول هنوز باز است.');
-    const night = items.slice(0, NIGHT_CAP);
-    await startProductCampaign({ items: night, label: CRAWL_LABEL, save: true, concurrency: 16, maxUsd: opts.maxUsd ?? (Number(process.env.CRAWL_DAILY_MAX_USD) || 1) });
+    // all: every pending product now (owner, 31 Dec 2026: «تو ۲-۳ ساعت جمع کنیم»), not the nightly 3,000
+    const night = opts.all ? items : items.slice(0, NIGHT_CAP);
+    await startProductCampaign({ items: night, label: CRAWL_LABEL, save: true, concurrency: opts.concurrency ?? 16, maxUsd: opts.maxUsd ?? (Number(process.env.CRAWL_DAILY_MAX_USD) || 1) });
     report.started = night.length;
   }
   if (!opts.dry) await client.set(K.report, JSON.stringify(report));
   return { ...report, sample: items.slice(0, 3) };
+}
+
+/** Category ids named in column J («name (id)») of rows that have products: the crawl's categories. Pure. */
+export function crawlCategoryIds(rows: CrawlRow[]): string[] {
+  const out = new Set<string>();
+  for (const r of rows) {
+    if (!/\d/.test(r.p)) continue;
+    const id = /\((\d+)\)\s*$/.exec(r.j.trim())?.[1];
+    if (id) out.add(id);
+  }
+  return [...out];
 }
 
 export async function crawlTextStatus() {

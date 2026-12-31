@@ -508,3 +508,14 @@ test("services batch: a 3-word page does not cover a different 5-word topic", as
   const { covered } = await jiti.import("../src/lib/content/servicesBatch.ts");
   assert.equal(covered("پرس شیلنگ هیدرولیک و تعمیر دستگاه پرس شیلنگ", "تعمیر پرس هیدرولیک"), false);
 });
+
+test("crawl: category ids from column J of rows with products", async () => {
+  const { crawlCategoryIds } = await jiti.import("../src/lib/content/crawl.ts");
+  const rows = [
+    { row: 2, e: "", j: "دریل (1679)", k: "", o: "", p: "12" },
+    { row: 3, e: "", j: "دریل (1679)", k: "", o: "", p: "13" },
+    { row: 4, e: "", j: "فرز (2001)", k: "", o: "", p: "" },
+    { row: 5, e: "", j: "پمپ", k: "", o: "", p: "14" },
+  ];
+  assert.deepEqual(crawlCategoryIds(rows), ["1679"]);
+});

@@ -189,6 +189,18 @@ export async function srvStatus() {
   return { running: flag.running, state, drafts: await client.lLen(K.drafts), queued: await client.lLen(K.queue), log: (await client.lRange(K.log, 0, 99)).map(l => JSON.parse(l)), done: await client.sCard(K.done), daily: Number((await client.get(K.daily)) ?? 0) };
 }
 
+/** Move service drafts to the WordPress trash (reversible) and take them out of the daily publishing queue. */
+export async function trashSrvDrafts(ids: number[]) {
+  const client = await kv();
+  const out: Array<{ id: number; ok: boolean; error?: string }> = [];
+  for (const id of ids) {
+    if (client) await client.lRem(K.drafts, 0, String(id));
+    const r = await wpSend<unknown>(`/wp-json/wp/v2/services/${id}?_method=DELETE`, {});
+    out.push({ id, ok: r.status === 200, ...(r.status === 200 ? {} : { error: `${r.status} ${r.error ?? ''}` }) });
+  }
+  return out;
+}
+
 /** Rows held twice (left out); `retrySrv` + a `force` run writes them again with promise sentences cut. */
 export async function heldRows(): Promise<number[]> {
   const client = await kv();

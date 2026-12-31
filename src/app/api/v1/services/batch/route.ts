@@ -4,7 +4,7 @@
  * POST { action: "start", limit?, rows?, publish?, concurrency?, maxUsd?, label? } | { action: "stop" } | { action: "retry", rows } | { action: "daily", n } (drafts published per day) | { action: "auto", on } (keep writing drafts until every row is done) | { action: "publish", n } (publish the next n drafts now).
  */
 import { requireApiKey } from '@/lib/api/auth';
-import { heldRows, publishSrvDrafts, retrySrv, setSrvAuto, setSrvDaily, srvPending, srvStatus, startSrv, stopSrv } from '@/lib/content/servicesBatch';
+import { heldRows, publishSrvDrafts, trashSrvDrafts, retrySrv, setSrvAuto, setSrvDaily, srvPending, srvStatus, startSrv, stopSrv } from '@/lib/content/servicesBatch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,6 +32,7 @@ export async function POST(request: Request) {
     if (b.action === 'stop') return Response.json({ ok: true, state: await stopSrv() });
     if (b.action === 'retry') return Response.json({ ok: true, retried: await retrySrv(Array.isArray(b.rows) ? b.rows.map(Number).filter(n => n > 0) : []) });
     if (b.action === 'publish') return Response.json({ ok: true, published: await publishSrvDrafts(Math.max(0, Math.min(400, Number(b.n) || 0))) });
+    if (b.action === 'trash') return Response.json({ ok: true, results: await trashSrvDrafts(Array.isArray(b.ids) ? b.ids.map(Number).filter(n => n > 0).slice(0, 50) : []) });
     if (b.action === 'retryHeld') {
       const rows = await heldRows();
       await retrySrv(rows);

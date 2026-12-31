@@ -435,10 +435,25 @@ async function runMag() {
 /** Move cs_mag posts to WordPress's trash (not a permanent delete; restorable from the trash). */
 export async function trashMag(ids: number[]) {
   const out: Array<{ id: number; ok: boolean; error?: string }> = [];
+  const client = await kv();
   for (const id of ids) {
+    // a trashed post must never be «published» back by the daily run
+    if (client) await client.lRem(K.drafts, 0, String(id));
     // WordPress REST method override; without force=true a DELETE moves the post to the trash
     const r = await wpSend<unknown>(`/wp-json/wp/v2/cs_mag/${id}?_method=DELETE`, {});
     out.push({ id, ok: r.status === 200, ...(r.status === 200 ? {} : { error: `${r.status} ${r.error ?? ''}` }) });
+  }
+  return out;
+}
+
+/** Every cs_mag draft: id, title, slug, date (for finding duplicates). */
+export async function magDraftList() {
+  const out: Array<{ id: number; title: string; slug: string; date: string }> = [];
+  for (let page = 1; page <= 60; page++) {
+    const r = await wpGet<Array<{ id: number; slug: string; date: string; title: { raw?: string; rendered?: string } }>>(`/wp-json/wp/v2/cs_mag?status=draft&context=edit&per_page=100&page=${page}&_fields=id,slug,date,title`);
+    if (r.status !== 200 || !Array.isArray(r.data) || !r.data.length) break;
+    for (const d of r.data) out.push({ id: d.id, title: d.title.raw ?? d.title.rendered ?? '', slug: decodeURIComponent(d.slug), date: d.date });
+    if (r.data.length < 100) break;
   }
   return out;
 }

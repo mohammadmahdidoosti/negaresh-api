@@ -9,7 +9,7 @@
  */
 import { requireApiKey } from '@/lib/api/auth';
 import { kv } from '@/lib/content/store';
-import { fillShopCats, inScope, magRows, publishMagDrafts, stopMag, setMagPublishDaily, storeCategory, magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
+import { fillShopCats, inScope, magDraftList, magRows, publishMagDrafts, stopMag, setMagPublishDaily, storeCategory, magStatus, screenMag, setMagSlug, setMagStatus, startMag, trashMag } from '@/lib/content/mag';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,6 +18,7 @@ export const maxDuration = 300;
 export async function GET(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
+  if (new URL(request.url).searchParams.get('drafts')) return Response.json({ ok: true, drafts: await magDraftList() }, { headers: { 'Cache-Control': 'no-store' } });
   if (new URL(request.url).searchParams.get('screen') === 'sheet') {
     // the review sheet: every sheet row with its verdict, reason and the store category it was matched to
     const all = (await (await kv())?.hGetAll('mag:screen')) ?? {};
