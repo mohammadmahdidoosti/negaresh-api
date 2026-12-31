@@ -182,7 +182,7 @@ export async function productCampaignStatus() {
   const outcomes = client ? await client.hGetAll(K.outcome) : {};
   const byOutcome: Record<string, number[]> = {};
   for (const [id, o] of Object.entries(outcomes)) if (o === 'held' || o === 'failed') (byOutcome[o] ??= []).push(Number(id));
-  return { running: flag.running, queued, state, log, lastBatch, heldIds: byOutcome.held ?? [], failedIds: byOutcome.failed ?? [] };
+  return { running: flag.running, queued, state, log, lastBatch, store: storeGauge(), heldIds: byOutcome.held ?? [], failedIds: byOutcome.failed ?? [] };
 }
 
 export async function startProductCampaign(opts: { items: ProductCampaignItem[]; label?: string; save?: boolean; concurrency?: number; maxUsd?: number; skipSavedSince?: string; notBefore?: string }) {
@@ -350,7 +350,7 @@ async function postWithRetry(body: unknown): Promise<unknown> {
  * (a batch goes when 20 are waiting or 3 seconds after the last arrival). Each caller learns its own product's result.
  */
 type Pending = { preview: boolean; item: { id: number }; resolve: () => void; reject: (e: unknown) => void };
-const batcher = (globalThis as { __pcampBatch?: { queue: Pending[]; timer?: ReturnType<typeof setTimeout>; sending: boolean } }).__pcampBatch ??= { queue: [], sending: false };
+const batcher = (globalThis as { __pcampBatch?: { queue: Pending[]; timer?: ReturnType<typeof setTimeout> } }).__pcampBatch ??= { queue: [] };
 
 function saveBatched(preview: boolean, item: { id: number }): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -380,9 +380,34 @@ function storeNote(answer: unknown, id: number): string {
   return JSON.stringify(hit ?? {}).slice(0, 150);
 }
 
+/**
+ * Up to STORE_LANES batches go to the store at once (owner, 31 Dec 2026: two lanes, watched). The store's own speed
+ * is the gauge: the fastest seconds-per-product seen is the baseline; when the recent average is 1.5× slower than
+ * that (the site is under load), it drops to one lane for 10 minutes, then tries two again.
+ */
+const STORE_LANES = Math.max(1, Math.min(4, Number(process.env.PCAMP_STORE_LANES) || 2));
+const gauge = (globalThis as { __pcampGauge?: { lanes: number; base?: number; avg?: number; slowUntil: number; samples: number } }).__pcampGauge ??= { lanes: 0, slowUntil: 0, samples: 0 };
+
+/** New gauge after one batch: seconds per product, the best seen, a moving average, and when to slow down. Pure. */
+export function nextGauge(g: { base?: number; avg?: number; slowUntil: number; samples: number }, secPerItem: number, now: number) {
+  const base = g.base === undefined ? secPerItem : Math.min(g.base, secPerItem);
+  const avg = g.avg === undefined ? secPerItem : g.avg * 0.7 + secPerItem * 0.3;
+  const samples = g.samples + 1;
+  const slow = samples >= 3 && avg > base * 1.5;
+  return { base, avg, samples, slowUntil: slow ? now + 10 * 60_000 : g.slowUntil };
+}
+
+export function storeLanes(now = Date.now()) {
+  return now < gauge.slowUntil ? 1 : STORE_LANES;
+}
+
+export function storeGauge() {
+  return { lanes: storeLanes(), active: gauge.lanes, basePerItemSec: gauge.base, avgPerItemSec: gauge.avg, slowUntil: gauge.slowUntil ? new Date(gauge.slowUntil).toISOString() : null };
+}
+
 async function flushBatch(): Promise<void> {
-  if (batcher.sending) return;
-  batcher.sending = true;
+  if (gauge.lanes >= storeLanes()) return;
+  gauge.lanes += 1;
   try {
     while (batcher.queue.length) {
       const preview = batcher.queue[0].preview;
@@ -391,10 +416,14 @@ async function flushBatch(): Promise<void> {
         if (batcher.queue[i].preview === preview) take.push(...batcher.queue.splice(i, 1));
         else i++;
       }
+      // another lane may open for what is left
+      if (batcher.queue.length >= 20 && gauge.lanes < storeLanes()) void flushBatch();
+      const started = Date.now();
       try {
         const answer = await postWithRetry({ preview, items: take.map(t => t.item) });
+        Object.assign(gauge, nextGauge(gauge, (Date.now() - started) / 1000 / Math.max(1, take.length), Date.now()));
         // the store's last batch answer, for the status (how it reports saved and refused products)
-        void kv().then(c => c?.set('pcamp:lastBatch', JSON.stringify({ at: new Date().toISOString(), sent: take.length, answer }).slice(0, 1500))).catch(() => undefined);
+        void kv().then(c => c?.set('pcamp:lastBatch', JSON.stringify({ at: new Date().toISOString(), sent: take.length, sec: Math.round((Date.now() - started) / 100) / 10, lanes: gauge.lanes, answer }).slice(0, 1500))).catch(() => undefined);
         const refused = refusedIds(answer, preview);
         for (const t of take) {
           if (refused.has(t.item.id)) t.reject(new Error(`فروشگاه این کالا را ذخیره نکرد: ${storeNote(answer, t.item.id)}`));
@@ -403,9 +432,10 @@ async function flushBatch(): Promise<void> {
       } catch (error) {
         for (const t of take) t.reject(error);
       }
+      if (gauge.lanes > storeLanes()) break;
     }
   } finally {
-    batcher.sending = false;
+    gauge.lanes -= 1;
   }
 }
 
