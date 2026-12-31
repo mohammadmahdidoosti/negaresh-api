@@ -50,11 +50,55 @@ export function routeFor(model: string, raw = process.env.LLM_PROVIDER_ROUTES ??
   return undefined;
 }
 
+/**
+ * Live cheapest route per model (owner, 31 Dec 2026): refreshed every 15 minutes in the background from the model's
+ * endpoints and our own token mix; the CHEAPEST_TOP cheapest healthy endpoints, in that order. Off with LLM_ROUTE_CHEAPEST=off.
+ */
+const CHEAPEST_TOP = 6;
+const cheapest = new Map<string, { at: number; order: string[]; refreshing?: boolean; table?: unknown }>();
+export function cheapestRouteInfo() {
+  return Object.fromEntries([...cheapest.entries()].map(([m, v]) => [m, { at: new Date(v.at).toISOString(), order: v.order, table: v.table }]));
+}
+export async function refreshCheapest(model: string) {
+  const { endpointPrices, rankByCost } = await import('./openrouter');
+  const { tokenMix } = await import('./usage-ledger');
+  const mix = tokenMix(model);
+  const ranked = rankByCost(await endpointPrices(model), mix);
+  const order = ranked.filter(r => r.healthy).slice(0, CHEAPEST_TOP).map(r => r.tag);
+  const observed = new Map(mix.byProvider.map(p => [p.provider, p]));
+  cheapest.set(model, {
+    at: Date.now(),
+    order,
+    table: {
+      mix: { calls: mix.calls, prompt: Math.round(mix.prompt), completion: Math.round(mix.completion) },
+      ranked: ranked.slice(0, 15).map(r => ({ tag: r.tag, name: r.name, perCallUsd: Number(r.perCall.toFixed(7)), in: r.prompt * 1e6, out: r.completion * 1e6, uptime: r.uptime, healthy: r.healthy, observed: observed.get(r.name) ? { calls: observed.get(r.name)!.calls, usdPerCall: Number((observed.get(r.name)!.usd / observed.get(r.name)!.calls).toFixed(7)) } : undefined })),
+    },
+  });
+  return cheapest.get(model)!;
+}
+function cheapestFor(model: string): string[] | undefined {
+  if (process.env.LLM_ROUTE_CHEAPEST === 'off' || !/openrouter\.ai/.test(process.env.LLM_BASE_URL ?? 'openrouter.ai')) return undefined;
+  const hit = cheapest.get(model);
+  if (!hit || Date.now() - hit.at > 15 * 60_000) {
+    if (!hit?.refreshing) {
+      if (hit) hit.refreshing = true;
+      else cheapest.set(model, { at: 0, order: [], refreshing: true });
+      void refreshCheapest(model).catch(() => {
+        const h = cheapest.get(model);
+        if (h) h.refreshing = false;
+      });
+    }
+  }
+  return hit?.order.length ? hit.order : undefined;
+}
+
 export function providerPrefs(model?: string): ProviderPrefs {
   const scoped = providerScope.getStore();
   if (scoped) return scoped;
   const routed = model ? routeFor(model) : undefined;
   if (routed) return { only: routed, order: routed, allowFallbacks: true };
+  const live = model ? cheapestFor(model) : undefined;
+  if (live) return { only: live, order: live, allowFallbacks: true };
   const only = (process.env.LLM_PROVIDER_ONLY ?? "").split(",").map(s => s.trim()).filter(Boolean);
   const sort = process.env.LLM_PROVIDER_SORT?.trim();
   return { ...(only.length ? { only } : {}), ...(sort === "price" || sort === "throughput" || sort === "latency" ? { sort } : {}) };

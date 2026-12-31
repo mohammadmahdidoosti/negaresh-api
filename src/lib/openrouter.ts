@@ -74,3 +74,32 @@ export function validateModelCapacity(capabilities: ModelCapabilities, inputByte
     throw new Error('متن و زمینه از ظرفیت محافظه‌کارانه مدل بیشتر است؛ ورودی را کوتاه کنید یا مدل بزرگ‌تری انتخاب کنید.');
   }
 }
+
+/**
+ * Live cheapest routing (owner, 31 Dec 2026): providers ranked by what one of OUR calls would cost there —
+ * input price × our average input tokens + output price × our average output tokens (our cost is mostly output,
+ * so OpenRouter's own price sort, which looks at input, picks wrong). Prices come from the model's live endpoints.
+ */
+export interface EndpointPrice { tag: string; name: string; prompt: number; completion: number; cacheRead: number; uptime?: number }
+
+export async function endpointPrices(model: string, signal?: AbortSignal): Promise<EndpointPrice[]> {
+  const response = await fetch(`https://openrouter.ai/api/v1/models/${model.split('/').map(encodeURIComponent).join('/')}/endpoints`, {
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error(`OpenRouter endpoints unavailable (${response.status})`);
+  type E = { tag?: string; provider_name?: string; status?: number; uptime_last_30m?: number | null; pricing?: { prompt?: string; completion?: string; input_cache_read?: string } };
+  const body = await response.json() as { data?: { endpoints?: E[] } };
+  return (body.data?.endpoints ?? [])
+    .filter(e => e.tag && (e.status === undefined || e.status === 0))
+    .map(e => ({ tag: e.tag!, name: e.provider_name ?? e.tag!, prompt: Number(e.pricing?.prompt ?? NaN), completion: Number(e.pricing?.completion ?? NaN), cacheRead: Number(e.pricing?.input_cache_read ?? 0) || 0, ...(typeof e.uptime_last_30m === 'number' ? { uptime: e.uptime_last_30m } : {}) }))
+    .filter(e => Number.isFinite(e.prompt) && Number.isFinite(e.completion));
+}
+
+/** Endpoints cheapest first for our token mix; unhealthy ones (uptime under 90 %) go last. Pure. */
+export function rankByCost(endpoints: EndpointPrice[], mix: { prompt: number; completion: number }) {
+  const inT = mix.prompt > 0 ? mix.prompt : 1000;
+  const outT = mix.completion > 0 ? mix.completion : 1000;
+  return endpoints
+    .map(e => ({ ...e, perCall: e.prompt * inT + e.completion * outT, healthy: e.uptime === undefined || e.uptime >= 90 }))
+    .sort((a, b) => Number(b.healthy) - Number(a.healthy) || a.perCall - b.perCall);
+}

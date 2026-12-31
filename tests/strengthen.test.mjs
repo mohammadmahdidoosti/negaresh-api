@@ -519,3 +519,18 @@ test("crawl: category ids from column J of rows with products", async () => {
   ];
   assert.deepEqual(crawlCategoryIds(rows), ["1679"]);
 });
+
+test("llm routing: providers ranked by the cost of one of our calls, not by input price", async () => {
+  const { rankByCost } = await jiti.import("../src/lib/openrouter.ts");
+  const M = 1e-6;
+  const eps = [
+    { tag: "morph", name: "Morph", prompt: 0.16 * M, completion: 0.08 * M, cacheRead: 0, uptime: 99 },
+    { tag: "doubleword", name: "Doubleword", prompt: 0.05 * M, completion: 0.10 * M, cacheRead: 0, uptime: 99 },
+    { tag: "hyperbolic", name: "Hyperbolic", prompt: 0.01 * M, completion: 0.40 * M, cacheRead: 0, uptime: 99 },
+    { tag: "down", name: "Down", prompt: 0.01 * M, completion: 0.01 * M, cacheRead: 0, uptime: 40 },
+  ];
+  const r = rankByCost(eps, { prompt: 850, completion: 1000 });
+  assert.deepEqual(r.map(x => x.tag), ["doubleword", "morph", "hyperbolic", "down"]);
+  // output-heavy mix: input price matters less
+  assert.equal(rankByCost(eps, { prompt: 100, completion: 3000 })[0].tag, "morph");
+});

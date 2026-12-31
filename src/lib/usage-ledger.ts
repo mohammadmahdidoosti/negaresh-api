@@ -117,3 +117,16 @@ export function unsettledGenerations() {
   const db = database();
   return db.prepare('SELECT id,generation_id FROM attempts WHERE cost_usd IS NULL AND generation_id IS NOT NULL').all() as Array<{ id: string; generation_id: string }>;
 }
+
+/** Our real token mix for a model (average prompt / completion tokens per call), and what each provider actually cost. */
+export function tokenMix(model: string, hours = 24) {
+  const db = database();
+  const since = new Date(Date.now() - hours * 3600_000).toISOString();
+  const mix = db.prepare(`SELECT COUNT(*) AS calls, AVG(prompt_tokens) AS prompt, AVG(completion_tokens) AS completion FROM attempts
+    WHERE COALESCE(actual_model, requested_model) LIKE ? AND started_at >= ? AND prompt_tokens IS NOT NULL AND completion_tokens IS NOT NULL`)
+    .get(`${model}%`, since) as { calls: number; prompt: number | null; completion: number | null };
+  const byProvider = db.prepare(`SELECT provider, COUNT(*) AS calls, SUM(cost_usd) AS usd, SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion FROM attempts
+    WHERE COALESCE(actual_model, requested_model) LIKE ? AND started_at >= ? AND provider IS NOT NULL AND cost_usd IS NOT NULL GROUP BY provider ORDER BY calls DESC`)
+    .all(`${model}%`, since) as Array<{ provider: string; calls: number; usd: number; prompt: number; completion: number }>;
+  return { calls: mix.calls, prompt: mix.prompt ?? 0, completion: mix.completion ?? 0, byProvider };
+}
