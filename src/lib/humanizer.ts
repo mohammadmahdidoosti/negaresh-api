@@ -63,15 +63,16 @@ export async function refreshCheapest(model: string) {
   const { endpointPrices, rankByCost } = await import('./openrouter');
   const { tokenMix } = await import('./usage-ledger');
   const mix = tokenMix(model);
-  const ranked = rankByCost(await endpointPrices(model), mix);
-  const order = ranked.filter(r => r.healthy).slice(0, CHEAPEST_TOP).map(r => r.tag);
+  const seen = new Map(mix.byProvider.map(p => [p.provider, { calls: p.calls, usdPerCall: p.usd / p.calls }]));
+  const ranked = rankByCost(await endpointPrices(model), mix, seen);
+  const order = [...new Set(ranked.filter(r => r.healthy).map(r => r.tag))].slice(0, CHEAPEST_TOP);
   const observed = new Map(mix.byProvider.map(p => [p.provider, p]));
   cheapest.set(model, {
     at: Date.now(),
     order,
     table: {
       mix: { calls: mix.calls, prompt: Math.round(mix.prompt), completion: Math.round(mix.completion) },
-      ranked: ranked.slice(0, 15).map(r => ({ tag: r.tag, name: r.name, perCallUsd: Number(r.perCall.toFixed(7)), in: r.prompt * 1e6, out: r.completion * 1e6, uptime: r.uptime, healthy: r.healthy, observed: observed.get(r.name) ? { calls: observed.get(r.name)!.calls, usdPerCall: Number((observed.get(r.name)!.usd / observed.get(r.name)!.calls).toFixed(7)) } : undefined })),
+      ranked: ranked.slice(0, 15).map(r => ({ tag: r.tag, name: r.name, perCallUsd: Number(r.perCall.toFixed(7)), listedUsd: Number(r.listed.toFixed(7)), in: r.prompt * 1e6, out: r.completion * 1e6, uptime: r.uptime, healthy: r.healthy, observed: observed.get(r.name) ? { calls: observed.get(r.name)!.calls, usdPerCall: Number((observed.get(r.name)!.usd / observed.get(r.name)!.calls).toFixed(7)) } : undefined })),
     },
   });
   return cheapest.get(model)!;

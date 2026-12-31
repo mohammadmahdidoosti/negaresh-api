@@ -534,3 +534,15 @@ test("llm routing: providers ranked by the cost of one of our calls, not by inpu
   // output-heavy mix: input price matters less
   assert.equal(rankByCost(eps, { prompt: 100, completion: 3000 })[0].tag, "morph");
 });
+
+test("llm routing: what a provider really charged us beats its price list (50+ calls)", async () => {
+  const { rankByCost } = await jiti.import("../src/lib/openrouter.ts");
+  const M = 1e-6;
+  const eps = [
+    { tag: "doubleword/fp8", name: "Doubleword", prompt: 0.05 * M, completion: 0.10 * M, cacheRead: 0 },
+    { tag: "ionstream", name: "Ionstream", prompt: 0.11 * M, completion: 0.10 * M, cacheRead: 0 },
+  ];
+  const seen = new Map([["Doubleword", { calls: 597, usdPerCall: 0.0005 }], ["Ionstream", { calls: 774, usdPerCall: 0.000266 }]]);
+  assert.equal(rankByCost(eps, { prompt: 1420, completion: 1989 }, seen)[0].tag, "ionstream");
+  assert.equal(rankByCost(eps, { prompt: 1420, completion: 1989 }, new Map([["Doubleword", { calls: 10, usdPerCall: 0.0005 }]]))[0].tag, "doubleword/fp8");
+});

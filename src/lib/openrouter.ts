@@ -95,11 +95,19 @@ export async function endpointPrices(model: string, signal?: AbortSignal): Promi
     .filter(e => Number.isFinite(e.prompt) && Number.isFinite(e.completion));
 }
 
-/** Endpoints cheapest first for our token mix; unhealthy ones (uptime under 90 %) go last. Pure. */
-export function rankByCost(endpoints: EndpointPrice[], mix: { prompt: number; completion: number }) {
+/**
+ * Endpoints cheapest first for our token mix; unhealthy ones (uptime under 90 %) go last. Where we have at least
+ * 50 of our own calls on a provider in the last day, what it really charged us per call wins over its price list
+ * (some bill more than they post, e.g. reasoning tokens). Pure.
+ */
+export function rankByCost(endpoints: EndpointPrice[], mix: { prompt: number; completion: number }, observed: Map<string, { calls: number; usdPerCall: number }> = new Map()) {
   const inT = mix.prompt > 0 ? mix.prompt : 1000;
   const outT = mix.completion > 0 ? mix.completion : 1000;
   return endpoints
-    .map(e => ({ ...e, perCall: e.prompt * inT + e.completion * outT, healthy: e.uptime === undefined || e.uptime >= 90 }))
+    .map(e => {
+      const listed = e.prompt * inT + e.completion * outT;
+      const seen = observed.get(e.name);
+      return { ...e, listed, perCall: seen && seen.calls >= 50 ? seen.usdPerCall : listed, healthy: e.uptime === undefined || e.uptime >= 90 };
+    })
     .sort((a, b) => Number(b.healthy) - Number(a.healthy) || a.perCall - b.perCall);
 }
