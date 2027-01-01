@@ -9,6 +9,9 @@ import { requireApiKey } from '@/lib/api/auth';
 import { categoriesNeedingContent, categoryProducts, storeApiConfigured } from '@/lib/content/storeApi';
 import { getProductBatched } from '@/lib/content/products';
 import { searchCategories, wpTermIdOf } from '@/lib/content/taxonomy';
+import { latestResultFor } from '@/lib/content/store';
+import { publishHold } from '@/lib/content/campaigns';
+import { publishCategory } from '@/lib/content/publish';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -97,6 +100,31 @@ export async function GET(request: Request) {
       ]),
     ),
   };
+  // ?unpublished=1: needing categories (≤ 500) that already have a written result; &publish=1 sends the ones QA passed
+  const url = new URL(request.url);
+  if (url.searchParams.get('unpublished') && items.length <= 500) {
+    const send = url.searchParams.get('publish') === '1';
+    const rows = [];
+    for (const i of items) {
+      const r = await latestResultFor(`w${i.id}`).catch(() => undefined);
+      if (!r) {
+        rows.push({ id: i.id, name: i.name, result: null });
+        continue;
+      }
+      const hold = publishHold(r);
+      let published: boolean | string = false;
+      if (send && !hold) {
+        try {
+          await publishCategory(r);
+          published = true;
+        } catch (error) {
+          published = error instanceof Error ? error.message.slice(0, 160) : String(error);
+        }
+      }
+      rows.push({ id: i.id, name: i.name, result: r.resultId, at: r.createdAt, label: r.label, qa: r.qa?.level, hold, published });
+    }
+    return Response.json({ ok: true, needing: items.length, rows }, { headers: { 'Cache-Control': 'no-store' } });
+  }
   if (sample === 0 || new URL(request.url).searchParams.get('sample') === '0') return Response.json({ ok: true, categories }, { headers: { 'Cache-Control': 'no-store' } });
   const all = searchCategories('', { hasProducts: true, limit: 100_000 })
     .map(c => wpTermIdOf(c.id))

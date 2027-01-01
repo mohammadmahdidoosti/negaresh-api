@@ -200,6 +200,14 @@ export async function saveResult(result: ContentResult): Promise<void> {
   }
 }
 
+/** The newest stored result of one category (its own index: no full load). */
+export async function latestResultFor(categoryId: string): Promise<ContentResult | undefined> {
+  const client = await kv();
+  if (!client) return (results.get(categoryId) ?? []).slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const ids = await client.zRange(catKey(categoryId), -1, -1).catch(() => [] as string[]);
+  return ids[0] ? getResult(ids[0]) : undefined;
+}
+
 export async function listResults(): Promise<ContentResult[]> {
   await ensureLoaded();
   return [...results.values()].flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
