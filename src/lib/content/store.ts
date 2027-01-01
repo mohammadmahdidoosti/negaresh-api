@@ -6,6 +6,54 @@
  */
 import { createClient } from 'redis';
 import type { ContentResult } from './pipeline';
+import { brotliCompressSync, brotliDecompressSync, constants as zlibConstants } from 'node:zlib';
+
+/**
+ * Results are stored brotli-compressed (owner, 1 Jan 2027): «b1:» + base64. The HTML-heavy JSON shrinks to about a
+ * fifth, so Redis stays small enough not to be the process the kernel kills when the server runs out of memory.
+ * Plain JSON (older values) is still read. Pure.
+ */
+export function packResult(result: unknown): string {
+  return `b1:${brotliCompressSync(Buffer.from(JSON.stringify(result)), { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } }).toString('base64')}`;
+}
+export function unpackResult<T = ContentResult>(raw: string): T {
+  return JSON.parse(raw.startsWith('b1:') ? brotliDecompressSync(Buffer.from(raw.slice(3), 'base64')).toString('utf8') : raw) as T;
+}
+
+/** Rewrite plain-JSON results in compressed form, a batch at a time (keys, values and order unchanged). */
+export async function compressStoredResults(opts: { limit?: number } = {}) {
+  const client = await kv();
+  if (!client) throw new Error('Redis در دسترس نیست.');
+  let scanned = 0;
+  let packed = 0;
+  let before = 0;
+  let after = 0;
+  const limit = Math.max(1, opts.limit ?? 1_000_000);
+  for await (const key of client.scanIterator({ MATCH: 'content:result:*', COUNT: 500 })) {
+    const keys = Array.isArray(key) ? key : [key];
+    const values = await client.mGet(keys);
+    const m = client.multi();
+    let n = 0;
+    keys.forEach((k, i) => {
+      const v = values[i];
+      scanned += 1;
+      if (!v || v.startsWith('b1:')) return;
+      const z = packResult(JSON.parse(v));
+      before += v.length;
+      after += z.length;
+      // only if nobody rewrote it meanwhile: SET … XX keeps the key's existence, the value check is the compare
+      m.set(k, z, { XX: true });
+      n += 1;
+    });
+    if (n) {
+      await m.exec();
+      packed += n;
+    }
+    if (packed >= limit) break;
+    await new Promise(r => setImmediate(r));
+  }
+  return { scanned, packed, beforeMb: Math.round(before / 1e6), afterMb: Math.round(after / 1e6) };
+}
 
 // 10 until 28 Dec 2026: ~23k old versions (≈40 KB each) filled Redis; the published one is kept by pruneResults too
 const KEEP_PER_CATEGORY = 3;
@@ -64,7 +112,7 @@ async function ensureLoaded(): Promise<void> {
         const index = client.multi();
         for (const v of values) {
           if (!v) continue;
-          const r = JSON.parse(v) as ContentResult;
+          const r = unpackResult(v);
           remember(r);
           index.zAdd(catKey(r.category.id), { score: Date.parse(r.createdAt), value: r.resultId });
         }
@@ -133,7 +181,7 @@ export async function saveResult(result: ContentResult): Promise<void> {
     const score = Date.parse(result.createdAt);
     await client
       .multi()
-      .set(`content:result:${result.resultId}`, JSON.stringify(result))
+      .set(`content:result:${result.resultId}`, packResult(result))
       .zAdd('content:results', { score, value: result.resultId })
       .zAdd(catKey(result.category.id), { score, value: result.resultId })
       .exec();
@@ -166,7 +214,7 @@ export async function getResult(resultId: string): Promise<ContentResult | undef
   }
   const client = await kv();
   const raw = client ? await client.get(`content:result:${resultId}`).catch(() => null) : null;
-  return raw ? (JSON.parse(raw) as ContentResult) : undefined;
+  return raw ? unpackResult(raw) : undefined;
 }
 
 /** Re-import previously exported results (e.g. after a restart without KV). */

@@ -555,3 +555,12 @@ test("product campaign: the store gauge drops to one lane when saves get 2x slow
   for (const s of [5, 5, 5]) g = nextGauge(g, s, 1000);
   assert.ok(g.slowUntil > 1000);
 });
+
+test("content store: results are stored compressed and old plain JSON still reads", async () => {
+  const { packResult, unpackResult } = await jiti.import("../src/lib/content/store.ts");
+  const r = { resultId: "x", category: { id: "w1" }, html: "<p>متن دسته</p>".repeat(500) };
+  const z = packResult(r);
+  assert.ok(z.startsWith("b1:") && z.length < JSON.stringify(r).length / 4);
+  assert.deepEqual(unpackResult(z), r);
+  assert.deepEqual(unpackResult(JSON.stringify(r)), r);
+});
