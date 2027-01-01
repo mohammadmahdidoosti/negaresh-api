@@ -3,7 +3,7 @@
  *   categories: the store's own list of categories with products and an empty description (exact), by size.
  *   products: an estimate — random products from `sample` random categories of the whole tree and from `sample`
  *   categories of the needing list, read with the product-content API; a product counts as written when its full
- *   description has 200+ characters of text.
+ *   description has 80+ words (the API's `words.description`), thin below that, empty at 0.
  */
 import { requireApiKey } from '@/lib/api/auth';
 import { categoriesNeedingContent, categoryProducts, storeApiConfigured } from '@/lib/content/storeApi';
@@ -34,31 +34,32 @@ async function sampleProducts(termIds: number[], perCat: number) {
     }),
   );
   let written = 0;
+  let thin = 0;
   let empty = 0;
-  let shortOnly = 0;
+  let byNegaresh = 0;
   let missing = 0;
-  const emptySample: Array<{ id: number; name: string }> = [];
-  let shape: Record<string, unknown> | null = null;
+  const emptySample: Array<{ id: number; name: string; words: number }> = [];
   await Promise.all(
     [...ids].map(async id => {
       try {
         const p = await getProductBatched(id);
-        if (!shape) shape = Object.fromEntries(Object.entries(p).map(([k, v]) => [k, typeof v === 'string' ? v.slice(0, 80) : Array.isArray(v) ? `[${v.length}] ${JSON.stringify(v[0] ?? null).slice(0, 120)}` : JSON.stringify(v)?.slice(0, 120)]));
-        const d = textLen(p.description ?? p.content ?? (p as { full_description?: string }).full_description);
-        const byHistory = Array.isArray(p.history) && p.history.some(h => Array.isArray((h as { fields?: unknown }).fields) && ((h as { fields: string[] }).fields).includes('description'));
-        if (d >= 200 || byHistory) written++;
+        const w = (p.words ?? {}) as { description?: number; short_description?: number };
+        const f = (p.fields ?? {}) as { description?: string };
+        const words = Number(w.description ?? (textLen(f.description ?? p.description) / 6)) || 0;
+        if (Array.isArray(p.history) && p.history.length) byNegaresh++;
+        if (words >= 80) written++;
         else {
-          empty++;
-          if (textLen(p.short_description) >= 40) shortOnly++;
-          if (emptySample.length < 15) emptySample.push({ id, name: String(p.name ?? '').slice(0, 70) });
+          if (words > 0) thin++;
+          else empty++;
+          if (emptySample.length < 15) emptySample.push({ id, name: String(p.name ?? '').slice(0, 70), words: Math.round(words) });
         }
       } catch {
         missing++;
       }
     }),
   );
-  const read = written + empty;
-  return { categories: termIds.length, products: read, written, empty, shortOnly, unreadable: missing, emptyShare: read ? Math.round((empty / read) * 1000) / 10 : null, emptySample, shape };
+  const read = written + thin + empty;
+  return { categories: termIds.length, products: read, written, thin, empty, byNegaresh, unreadable: missing, notWrittenShare: read ? Math.round(((thin + empty) / read) * 1000) / 10 : null, emptySample };
 }
 
 export async function GET(request: Request) {
