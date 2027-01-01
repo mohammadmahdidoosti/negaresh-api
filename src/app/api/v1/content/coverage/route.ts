@@ -66,7 +66,7 @@ export async function GET(request: Request) {
   const denied = requireApiKey(request);
   if (denied) return denied;
   if (!storeApiConfigured()) return Response.json({ ok: false, configured: false });
-  const sample = Math.min(80, Math.max(5, Number(new URL(request.url).searchParams.get('sample')) || 40));
+  const sample = Math.min(80, Math.max(0, Number(new URL(request.url).searchParams.get('sample')) || 40));
   const { total, items } = await categoriesNeedingContent();
   const buckets = { '1': 0, '2-5': 0, '6-20': 0, '21-100': 0, '100+': 0 };
   for (const i of items) {
@@ -88,8 +88,15 @@ export async function GET(request: Request) {
     leaves: items.filter(i => i.is_leaf).length,
     bySize: buckets,
     byTop: [...tops].sort((a, b) => b[1] - a[1]).slice(0, 15),
-    largest: items.slice(0, 10).map(i => ({ id: i.id, name: i.name, count: i.count, path: i.path })),
+    largest: items.slice(0, 10).map(i => ({ id: i.id, name: i.name, count: i.count, path: i.path, link: i.link })),
+    examples: Object.fromEntries(
+      ([['1', 1, 1], ['2-5', 2, 5], ['6+', 6, 1e9]] as const).map(([k, lo, hi]) => [
+        k,
+        pick(items.filter(i => i.count >= lo && i.count <= hi), 8).map(i => ({ id: i.id, name: i.name, count: i.count, path: i.path, link: i.link })),
+      ]),
+    ),
   };
+  if (sample === 0 || new URL(request.url).searchParams.get('sample') === '0') return Response.json({ ok: true, categories }, { headers: { 'Cache-Control': 'no-store' } });
   const all = searchCategories('', { hasProducts: true, limit: 100_000 })
     .map(c => wpTermIdOf(c.id))
     .filter((n): n is number => !!n);
