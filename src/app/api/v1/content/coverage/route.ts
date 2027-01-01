@@ -88,6 +88,7 @@ export async function GET(request: Request) {
     leaves: items.filter(i => i.is_leaf).length,
     bySize: buckets,
     byTop: [...tops].sort((a, b) => b[1] - a[1]).slice(0, 15),
+    ...(items.length <= 500 ? { all: items.map(i => ({ id: i.id, name: i.name, count: i.count })) } : {}),
     largest: items.slice(0, 10).map(i => ({ id: i.id, name: i.name, count: i.count, path: i.path, link: i.link })),
     examples: Object.fromEntries(
       ([['1', 1, 1], ['2-5', 2, 5], ['6+', 6, 1e9]] as const).map(([k, lo, hi]) => [
