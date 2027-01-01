@@ -39,6 +39,11 @@
 - Dealer / maker landings (`src/lib/content/landing.ts`, `/api/v1/landing`): `ks/v1/landing/{brand|maker}/{term_id}`; a page is indexed from 3 sellers. Ronix (15719) written and live 9 Dey 1405; `sitemap-dealers.xml` submitted the same day. Kaveh 15951 (1 seller), Morvarid 38090 (0) wait.
 - Morning report scheduled task (09:13 Tehran) covers the magazine and crawl text. GSC crawl-stats comparison reminder on 5 Bahman.
 
+- LLM routing (31 Dec 2026): calls go to the cheapest providers right now for OUR token mix — live endpoint prices × our average input/output, and what each provider really charged us (50+ calls a day) beats its price list; top 6, refreshed every 15 min (`GET /api/v1/llm/route`). The old `LLM_PROVIDER_ROUTES` was keyed on v4-flash-0731 and silently stopped applying after the move to 1214.
+- Crawl text at scale: `POST /api/v1/products/crawl {all:true, concurrency}` writes every pending product at once; `{categories:true}` writes the crawl's categories (column J = store term ids). Product campaigns run up to 256 at once; the store is the bottleneck: two save lanes, dropping to one for 10 min when saves get 2× slower than the best seen. After the developer moved page warming to the background (31 Dec), a 20-product save takes ~6 s. On 1 Jan 2027 every findable crawl product (≈51k) and category (4,654) had text; the ≈6k left are products the store doesn't have.
+- Redis: results are stored brotli-compressed («b1:» prefix, plain JSON still read) — 3.8 GB → 1.6 GB on 1 Jan 2027. Redis was being OOM-killed (224 restarts) when another project's Python processes filled the server's RAM.
+- Magazine drafts: all 2,815 screened topics written as drafts (30 Dec); `mag:publishDaily` = 35 a day at 05:00. Khadamat: every sheet row, 43 rental pages (one per intent) and Tehran/Karaj city pages (2+ real searches) as drafts; `srv:daily` = 150 a day at 03:30.
+
 # Sheets
 
 - Actions: `1U1drx0OqEiMQkOYwlJKCvoUaIMvExvRHKzJp6ayILrk` (opportunities 1–9; tabs 7–9 also copied to the dealer sheet).
