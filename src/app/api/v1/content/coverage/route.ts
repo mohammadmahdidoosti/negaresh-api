@@ -38,12 +38,15 @@ async function sampleProducts(termIds: number[], perCat: number) {
   let shortOnly = 0;
   let missing = 0;
   const emptySample: Array<{ id: number; name: string }> = [];
+  let shape: Record<string, unknown> | null = null;
   await Promise.all(
     [...ids].map(async id => {
       try {
         const p = await getProductBatched(id);
-        const d = textLen(p.description);
-        if (d >= 200) written++;
+        if (!shape) shape = Object.fromEntries(Object.entries(p).map(([k, v]) => [k, typeof v === 'string' ? v.slice(0, 80) : Array.isArray(v) ? `[${v.length}] ${JSON.stringify(v[0] ?? null).slice(0, 120)}` : JSON.stringify(v)?.slice(0, 120)]));
+        const d = textLen(p.description ?? p.content ?? (p as { full_description?: string }).full_description);
+        const byHistory = Array.isArray(p.history) && p.history.some(h => Array.isArray((h as { fields?: unknown }).fields) && ((h as { fields: string[] }).fields).includes('description'));
+        if (d >= 200 || byHistory) written++;
         else {
           empty++;
           if (textLen(p.short_description) >= 40) shortOnly++;
@@ -55,7 +58,7 @@ async function sampleProducts(termIds: number[], perCat: number) {
     }),
   );
   const read = written + empty;
-  return { categories: termIds.length, products: read, written, empty, shortOnly, unreadable: missing, emptyShare: read ? Math.round((empty / read) * 1000) / 10 : null, emptySample };
+  return { categories: termIds.length, products: read, written, empty, shortOnly, unreadable: missing, emptyShare: read ? Math.round((empty / read) * 1000) / 10 : null, emptySample, shape };
 }
 
 export async function GET(request: Request) {
